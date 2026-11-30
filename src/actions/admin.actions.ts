@@ -652,6 +652,9 @@ export interface GuardarUsuarioInput {
   username: string;
   telefono?: string;
   codigo_empleado_sac?: string | null;
+  es_cuenta_compartida?: boolean;
+  placa_vehiculo?: string | null;
+  zona_ruta_habitual?: string | null;
   rol: RolUsuarioEnum;
   activo: boolean;
   password?: string;
@@ -663,15 +666,25 @@ export interface UsuarioSistemaAdminRow {
   username: string;
   telefono: string;
   codigo_empleado_sac?: string | null;
+  es_cuenta_compartida: boolean;
   rol: RolUsuarioEnum;
   activo: boolean;
   requiere_cambio_clave: boolean;
+  perfil_repartidor?: {
+    placa_vehiculo: string | null;
+    zona_ruta_habitual: string | null;
+    puede_editar_monto_cobrado: boolean;
+  } | null;
 }
 
 async function asegurarPerfilCtiUsuario(
   supabaseClient: Awaited<ReturnType<typeof createClient>> | ReturnType<typeof createAdminClient>,
   idUsuario: number,
-  rol: RolUsuarioEnum
+  rol: RolUsuarioEnum,
+  repartidorMeta?: {
+    placa_vehiculo: string | null;
+    zona_ruta_habitual: string | null;
+  }
 ) {
   if (rol === 'VENDEDOR') {
     await supabaseClient.from('perfil_vendedor').upsert(
@@ -704,6 +717,16 @@ async function asegurarPerfilCtiUsuario(
         tolerancia_merma_max_pct: 5,
       },
       { onConflict: 'id_usuario', ignoreDuplicates: true }
+    );
+  } else if (rol === 'REPARTIDOR') {
+    await supabaseClient.from('perfil_repartidor').upsert(
+      {
+        id_usuario: idUsuario,
+        placa_vehiculo: repartidorMeta?.placa_vehiculo ?? null,
+        zona_ruta_habitual: repartidorMeta?.zona_ruta_habitual ?? null,
+        puede_editar_monto_cobrado: true,
+      },
+      { onConflict: 'id_usuario' }
     );
   } else if (rol === 'ADMINISTRADOR') {
     await supabaseClient.from('perfil_administrador').upsert(
@@ -741,6 +764,9 @@ export async function guardarUsuarioAction(
     input.codigo_empleado_sac !== undefined
       ? input.codigo_empleado_sac?.trim().toUpperCase() || null
       : undefined;
+  const esCuentaCompartida = Boolean(input.es_cuenta_compartida);
+  const placaVehiculo = input.placa_vehiculo?.trim().toUpperCase() || null;
+  const zonaRutaHabitual = input.zona_ruta_habitual?.trim() || null;
   const passwordLimpia = (input.password ?? '').trim();
 
   if (!nombreCompleto || usernameLimpio.length < 3) {
@@ -805,7 +831,7 @@ export async function guardarUsuarioAction(
       let { data: userRow } = await adminClient
         .from('usuarios')
         .select(
-          'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, rol, activo, requiere_cambio_clave'
+          'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, es_cuenta_compartida, rol, activo, requiere_cambio_clave'
         )
         .eq('auth_id', authCreated.user.id)
         .maybeSingle();
@@ -819,13 +845,14 @@ export async function guardarUsuarioAction(
             password_hash: 'SUPABASE_AUTH_MANAGED',
             telefono: telefonoLimpio || null,
             codigo_empleado_sac: codigoEmpleadoSac ?? null,
+            es_cuenta_compartida: esCuentaCompartida,
             rol: input.rol,
             activo: Boolean(input.activo),
             auth_id: authCreated.user.id,
             requiere_cambio_clave: false,
           })
           .select(
-            'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, rol, activo, requiere_cambio_clave'
+            'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, es_cuenta_compartida, rol, activo, requiere_cambio_clave'
           )
           .maybeSingle();
 
@@ -838,27 +865,38 @@ export async function guardarUsuarioAction(
           };
         }
         userRow = inserted;
-      } else if (codigoEmpleadoSac !== undefined) {
-        const { data: updatedSac } = await adminClient
+      } else {
+        const { data: updatedUserMeta } = await adminClient
           .from('usuarios')
-          .update({ codigo_empleado_sac: codigoEmpleadoSac })
+          .update({
+            ...(codigoEmpleadoSac !== undefined
+              ? { codigo_empleado_sac: codigoEmpleadoSac }
+              : {}),
+            es_cuenta_compartida: esCuentaCompartida,
+          })
           .eq('id_usuario', userRow.id_usuario)
           .select(
-            'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, rol, activo, requiere_cambio_clave'
+            'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, es_cuenta_compartida, rol, activo, requiere_cambio_clave'
           )
           .maybeSingle();
-        if (updatedSac) {
-          userRow = updatedSac;
+        if (updatedUserMeta) {
+          userRow = updatedUserMeta;
         }
       }
 
       await asegurarPerfilCtiUsuario(
         adminClient,
         Number(userRow.id_usuario),
-        input.rol
+        input.rol,
+        {
+          placa_vehiculo: placaVehiculo,
+          zona_ruta_habitual: zonaRutaHabitual,
+        }
       );
 
       revalidatePath('/admin/catalogo');
+      revalidatePath('/vendedor/nueva-venta');
+      revalidatePath('/repartidor');
       return {
         ok: true,
         usuario: {
@@ -867,9 +905,18 @@ export async function guardarUsuarioAction(
           username: userRow.username,
           telefono: userRow.telefono ?? '',
           codigo_empleado_sac: userRow.codigo_empleado_sac ?? null,
+          es_cuenta_compartida: Boolean(userRow.es_cuenta_compartida),
           rol: userRow.rol,
           activo: Boolean(userRow.activo),
           requiere_cambio_clave: Boolean(userRow.requiere_cambio_clave),
+          perfil_repartidor:
+            input.rol === 'REPARTIDOR'
+              ? {
+                  placa_vehiculo: placaVehiculo,
+                  zona_ruta_habitual: zonaRutaHabitual,
+                  puede_editar_monto_cobrado: true,
+                }
+              : null,
         },
       };
     } else {
@@ -882,12 +929,13 @@ export async function guardarUsuarioAction(
           ...(codigoEmpleadoSac !== undefined
             ? { codigo_empleado_sac: codigoEmpleadoSac }
             : {}),
+          es_cuenta_compartida: esCuentaCompartida,
           rol: input.rol,
           activo: Boolean(input.activo),
         })
         .eq('id_usuario', input.id_usuario)
         .select(
-          'id_usuario, auth_id, nombre_completo, username, telefono, codigo_empleado_sac, rol, activo, requiere_cambio_clave'
+          'id_usuario, auth_id, nombre_completo, username, telefono, codigo_empleado_sac, es_cuenta_compartida, rol, activo, requiere_cambio_clave'
         )
         .maybeSingle();
 
@@ -913,10 +961,16 @@ export async function guardarUsuarioAction(
       await asegurarPerfilCtiUsuario(
         adminClient,
         Number(updatedRow.id_usuario),
-        input.rol
+        input.rol,
+        {
+          placa_vehiculo: placaVehiculo,
+          zona_ruta_habitual: zonaRutaHabitual,
+        }
       );
 
       revalidatePath('/admin/catalogo');
+      revalidatePath('/vendedor/nueva-venta');
+      revalidatePath('/repartidor');
       return {
         ok: true,
         usuario: {
@@ -925,9 +979,18 @@ export async function guardarUsuarioAction(
           username: updatedRow.username,
           telefono: updatedRow.telefono ?? '',
           codigo_empleado_sac: updatedRow.codigo_empleado_sac ?? null,
+          es_cuenta_compartida: Boolean(updatedRow.es_cuenta_compartida),
           rol: updatedRow.rol,
           activo: Boolean(updatedRow.activo),
           requiere_cambio_clave: Boolean(updatedRow.requiere_cambio_clave),
+          perfil_repartidor:
+            input.rol === 'REPARTIDOR'
+              ? {
+                  placa_vehiculo: placaVehiculo,
+                  zona_ruta_habitual: zonaRutaHabitual,
+                  puede_editar_monto_cobrado: true,
+                }
+              : null,
         },
       };
     }
@@ -972,24 +1035,38 @@ export async function guardarUsuarioAction(
   const idUsuarioFinal = Number(parsed.id_usuario ?? input.id_usuario ?? 0);
 
   let codigoSacFinal: string | null = parsed.codigo_empleado_sac ?? null;
-  if (codigoEmpleadoSac !== undefined && idUsuarioFinal > 0) {
-    const { data: sacUpd, error: sacErr } = await supabase
+  if (idUsuarioFinal > 0) {
+    const { data: extraUpd, error: extraErr } = await supabase
       .from('usuarios')
-      .update({ codigo_empleado_sac: codigoEmpleadoSac })
+      .update({
+        ...(codigoEmpleadoSac !== undefined
+          ? { codigo_empleado_sac: codigoEmpleadoSac }
+          : {}),
+        es_cuenta_compartida: esCuentaCompartida,
+      })
       .eq('id_usuario', idUsuarioFinal)
-      .select('codigo_empleado_sac')
+      .select('codigo_empleado_sac, es_cuenta_compartida')
       .maybeSingle();
 
-    if (sacErr) {
+    if (extraErr) {
       return {
         ok: false,
-        error: `Usuario guardado, pero no se pudo actualizar el código SAC: ${sacErr.message}`,
+        error: `Usuario guardado, pero no se pudo actualizar configuración SAC/compartida: ${extraErr.message}`,
       };
     }
-    codigoSacFinal = sacUpd?.codigo_empleado_sac ?? codigoEmpleadoSac;
+    codigoSacFinal = extraUpd?.codigo_empleado_sac ?? codigoEmpleadoSac ?? null;
+
+    if (input.rol === 'REPARTIDOR') {
+      await asegurarPerfilCtiUsuario(supabase, idUsuarioFinal, 'REPARTIDOR', {
+        placa_vehiculo: placaVehiculo,
+        zona_ruta_habitual: zonaRutaHabitual,
+      });
+    }
   }
 
   revalidatePath('/admin/catalogo');
+  revalidatePath('/vendedor/nueva-venta');
+  revalidatePath('/repartidor');
 
   return {
     ok: true,
@@ -999,9 +1076,18 @@ export async function guardarUsuarioAction(
       username: parsed.username ?? usernameLimpio,
       telefono: parsed.telefono ?? telefonoLimpio,
       codigo_empleado_sac: codigoSacFinal,
+      es_cuenta_compartida: esCuentaCompartida,
       rol: parsed.rol ?? input.rol,
       activo: parsed.activo ?? Boolean(input.activo),
       requiere_cambio_clave: Boolean(parsed.requiere_cambio_clave),
+      perfil_repartidor:
+        input.rol === 'REPARTIDOR'
+          ? {
+              placa_vehiculo: placaVehiculo,
+              zona_ruta_habitual: zonaRutaHabitual,
+              puede_editar_monto_cobrado: true,
+            }
+          : null,
     },
   };
 }

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
   FormatoProductoEnum,
@@ -12,7 +13,9 @@ import type {
 /**
  * Ítem de catálogo seguro para el rol VENDEDOR.
  * Por regla de negocio RF-05 nunca expone `stock_fisico_kilos`
- * ni `stock_comprometido_kilos`, únicamente el booleano `requiere_produccion`.
+/**
+ * Producto visible para Preventa Móvil con stock disponible en tiempo real.
+ * Si stock <= 0 se alerta visualmente en rojo sin bloquear el registro del pedido.
  */
 export interface ProductoPreventaItem {
   id_producto: number;
@@ -23,6 +26,7 @@ export interface ProductoPreventaItem {
   unidad_medida?: UnidadMedidaEnum | (string & {});
   peso_unidad_kilos?: number;
   stock_minimo_alerta?: number;
+  stock_disponible_kilos: number;
   precio_kilo_bs: number;
   requiere_produccion: boolean;
   categorias_producto?: { nombre_categoria: string };
@@ -60,6 +64,8 @@ export interface ClientePreventaItem {
 export interface RegistrarPreventaInput {
   id_cliente: number;
   observaciones: string;
+  observacion_preventa?: string;
+  registrado_por_nombre?: string;
   items: { id_producto: number; kilos_estimados: number }[];
   tipo_venta?: TipoVenta;
   plazo_dias?: number;
@@ -185,29 +191,27 @@ export async function registrarPreventaAction(
     };
   }
 
-  const tipoVenta: TipoVenta =
-    input.tipo_venta === 'CREDITO' ? 'CREDITO' : 'CONTADO';
-  const plazoDias =
-    tipoVenta === 'CREDITO'
-      ? Math.max(0, Math.trunc(Number(input.plazo_dias ?? 0)))
-      : 0;
-
-  if (!Number.isFinite(plazoDias)) {
+  const registradoPorNombre = (input.registrado_por_nombre ?? '').trim();
+  if (usuario.es_cuenta_compartida && !registradoPorNombre) {
     return {
       ok: false,
-      error: 'El plazo en días debe ser un número entero válido.',
+      error:
+        'Esta cuenta es compartida: debes indicar el nombre de quien registra el pedido.',
     };
   }
+
+  const observacionPreventa =
+    (input.observacion_preventa ?? input.observaciones ?? '').trim() || null;
 
   const supabase = await createClient();
 
   const { data, error } = await supabase.rpc('rpc_registrar_preventa', {
     p_id_cliente: input.id_cliente,
     p_id_vendedor: usuario.id_usuario,
-    p_observaciones: input.observaciones.trim() || null,
+    p_observaciones: observacionPreventa,
     p_items: itemsNormalizados,
-    p_tipo_venta: tipoVenta,
-    p_plazo_dias: plazoDias,
+    p_tipo_venta: 'CONTADO',
+    p_plazo_dias: 0,
   });
 
   if (error) {
@@ -234,9 +238,35 @@ export async function registrarPreventaAction(
         ? Number((rawData as { id_pedido: unknown }).id_pedido)
         : Number(rawData ?? 0);
 
+  if (Number.isFinite(idPedido) && idPedido > 0) {
+    const camposPreventa: Record<string, string | null> = {
+      observacion_preventa: observacionPreventa,
+    };
+    if (registradoPorNombre) {
+      camposPreventa.registrado_por_nombre = registradoPorNombre;
+    }
+
+    const writeClient = process.env.SUPABASE_SERVICE_ROLE_KEY
+      ? createSupabaseAdminClient()
+      : supabase;
+
+    const { error: updateExtraError } = await writeClient
+      .from('pedidos')
+      .update(camposPreventa)
+      .eq('id_pedido', idPedido);
+
+    if (updateExtraError) {
+      console.error(
+        '[PREVENTA EXTRA FIELDS WARN]:',
+        updateExtraError.message
+      );
+    }
+  }
+
   revalidatePath('/vendedor/nueva-venta');
   revalidatePath('/vendedor/mis-pedidos');
   revalidatePath('/despacho');
+  revalidatePath('/admin/historial');
 
   return {
     ok: true,

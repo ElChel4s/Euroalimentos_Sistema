@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import type {
   CategoriaPreventaItem,
   ClientePreventaItem,
@@ -8,7 +7,7 @@ import type {
 } from '@/actions/preventa.actions';
 import { PreventaMobileForm } from '@/components/forms/PreventaMobileForm';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type {
   FormatoProductoEnum,
@@ -63,13 +62,7 @@ function normalizeRelation<T>(value: T | T[] | null | undefined): T | null {
 }
 
 async function NuevaVentaContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'VENDEDOR' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['VENDEDOR', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
 
@@ -137,11 +130,11 @@ async function NuevaVentaContent() {
     nombre_zona: z.nombre_zona,
   }));
 
-  // RF-05: Aislamiento estricto — nunca enviar stock físico/comprometido/disponible numérico al cliente
   const productos: ProductoPreventaItem[] = (
     (productosRes.data ?? []) as unknown as ProductoRowRaw[]
   ).map((p) => {
     const catRel = normalizeRelation(p.categorias_producto);
+    const stockDisponible = Number(p.stock_disponible_kilos ?? 0);
     return {
       id_producto: p.id_producto,
       codigo_sku: p.codigo_sku,
@@ -151,8 +144,9 @@ async function NuevaVentaContent() {
       unidad_medida: p.unidad_medida ?? 'KILO',
       peso_unidad_kilos: Number(p.peso_unidad_kilos ?? 1),
       stock_minimo_alerta: Number(p.stock_minimo_alerta ?? 10),
+      stock_disponible_kilos: stockDisponible,
       precio_kilo_bs: Number(p.precio_kilo_bs ?? 0),
-      requiere_produccion: Number(p.stock_disponible_kilos ?? 0) <= 0,
+      requiere_produccion: stockDisponible <= 0,
       categorias_producto: catRel
         ? { nombre_categoria: catRel.nombre_categoria }
         : undefined,
@@ -194,6 +188,7 @@ async function NuevaVentaContent() {
         categorias={categorias}
         codigoVendedor={codigoVendedor}
         metaDiariaKilos={metaDiariaKilos}
+        esCuentaCompartida={Boolean(usuario.es_cuenta_compartida)}
       />
     </div>
   );

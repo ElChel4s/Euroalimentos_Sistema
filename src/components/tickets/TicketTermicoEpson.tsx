@@ -635,13 +635,6 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
               aria-label="Totales de Pesaje y Cobro"
               className="space-y-1"
             >
-              <div className="ticket-row ticket-total-line flex justify-between">
-                <span>Peso Facturado:</span>
-                <span className="font-semibold tabular-nums">
-                  {formatearKilos(pesoFacturadoKg)} kg
-                </span>
-              </div>
-
               {pesoCortesiaKg > 0 && (
                 <div className="ticket-row ticket-total-line flex justify-between">
                   <span>Peso Cortesía:</span>
@@ -652,7 +645,7 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
               )}
 
               <div className="ticket-row ticket-total-line flex justify-between font-bold">
-                <strong className="font-bold">Total Kilos Entregados:</strong>
+                <strong className="font-bold">Total kilos entregados:</strong>
                 <strong className="font-bold tabular-nums">
                   {formatearKilos(pesoTotalEntregadoKg)} kg
                 </strong>
@@ -664,7 +657,7 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
                     es58mm ? 'text-[11.5px]' : 'text-[13.5px]'
                   }`}
                 >
-                  TOTAL A PAGAR (Bs.):
+                  Total a pagar (Bs):
                 </span>
                 <span
                   className={`ticket-total-amount tracking-tight tabular-nums ${

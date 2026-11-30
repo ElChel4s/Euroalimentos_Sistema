@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
 import type {
   PerfilProduccionResumen,
@@ -7,7 +6,7 @@ import type {
 } from '@/components/produccion/IngresoLotesClient';
 import { TransformacionClient } from '@/components/produccion/TransformacionClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type { FormatoProductoEnum, UnidadMedidaEnum } from '@/types/database.types';
 
@@ -24,13 +23,7 @@ interface ProductoTransformacionRow {
 }
 
 async function TransformacionContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'PRODUCCION' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['PRODUCCION', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
 

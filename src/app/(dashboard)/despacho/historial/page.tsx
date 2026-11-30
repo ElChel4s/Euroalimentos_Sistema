@@ -1,6 +1,5 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import {
   HistorialDespachosClient,
@@ -11,7 +10,7 @@ import type {
   DetallePedidoTicketItem,
 } from '@/components/tickets/TicketTermicoEpson';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoPedidoEnum,
@@ -98,13 +97,7 @@ function normalizeRelation<T>(value: T | T[] | null | undefined): T | null {
 }
 
 async function HistorialDespachosContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'DESPACHADOR' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['DESPACHADOR', 'ADMINISTRADOR']);
 
   const anchoPapelDefault: AnchoPapelTermico =
     usuario.perfil_despachador?.ancho_papel_mm === 58 ? 58 : 80;

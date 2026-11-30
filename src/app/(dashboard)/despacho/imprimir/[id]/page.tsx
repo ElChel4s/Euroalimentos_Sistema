@@ -1,6 +1,5 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import {
   TicketTermicoEpson,
@@ -8,7 +7,7 @@ import {
   type PedidoTicketTermico,
 } from '@/components/tickets/TicketTermicoEpson';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoPedidoEnum,
@@ -111,13 +110,7 @@ async function ImprimirTicketContent({
   idParam: string;
   autoPrintParam?: string;
 }) {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'DESPACHADOR' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['DESPACHADOR', 'ADMINISTRADOR']);
 
   const anchoPapelMm: AnchoPapelTermico =
     usuario.perfil_despachador?.ancho_papel_mm === 58 ? 58 : 80;

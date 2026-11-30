@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
 import {
   HistorialPlantaClient,
@@ -8,7 +7,7 @@ import {
 } from '@/components/produccion/HistorialPlantaClient';
 import type { PerfilProduccionResumen } from '@/components/produccion/IngresoLotesClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type { FormatoProductoEnum } from '@/types/database.types';
 
@@ -67,13 +66,7 @@ function obtenerFechaHoyBoliviaIso(): string {
 }
 
 async function HistorialPlantaContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'PRODUCCION' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['PRODUCCION', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
 

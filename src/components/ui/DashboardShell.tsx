@@ -18,6 +18,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Truck,
   UserCheck,
 } from 'lucide-react';
 import { logoutAction } from '@/actions/auth.actions';
@@ -466,6 +467,14 @@ const RUTAS_POR_ROL: Record<RolUsuarioEnum, NavItemConfig[]> = {
       icon: History,
     },
   ],
+  REPARTIDOR: [
+    {
+      label: 'Ruta y Cobros',
+      shortLabel: 'Reparto',
+      href: '/repartidor',
+      icon: Truck,
+    },
+  ],
   ADMINISTRADOR: [
     {
       label: 'Historial y Rebotes',
@@ -474,8 +483,14 @@ const RUTAS_POR_ROL: Record<RolUsuarioEnum, NavItemConfig[]> = {
       icon: History,
     },
     {
+      label: 'Ruta Repartidores',
+      shortLabel: 'Reparto',
+      href: '/repartidor',
+      icon: Truck,
+    },
+    {
       label: 'Reportes SAC',
-      shortLabel: 'Reportes SAC',
+      shortLabel: 'SAC',
       href: '/admin/reportes',
       icon: FileSpreadsheet,
     },
@@ -526,6 +541,15 @@ function obtenerMetadataRol(usuario: UsuarioConPerfil) {
         badgeClasses: 'bg-emerald-400 text-slate-950 border-emerald-500',
         IconoPerfil: Factory,
         datoTecnico: `Turno ${usuario.perfil_produccion?.turno_planta ?? 'PLANTA'}`,
+      };
+    case 'REPARTIDOR':
+      return {
+        etiquetaRol: 'REPARTIDOR',
+        badgeClasses: 'bg-orange-400 text-slate-950 border-orange-500',
+        IconoPerfil: Truck,
+        datoTecnico: `${usuario.perfil_repartidor?.placa_vehiculo || 'SIN PLACA'} • ${
+          usuario.perfil_repartidor?.zona_ruta_habitual || 'Ruta General'
+        }`,
       };
     case 'ADMINISTRADOR':
       return {
@@ -825,14 +849,16 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         className="no-print md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t-2 border-slate-200 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.08)] px-2 py-1.5"
       >
         <div
-          className={`grid gap-1.5 ${
+          className={`grid gap-1 ${
             navItems.length === 1
               ? 'grid-cols-1'
               : navItems.length === 2
                 ? 'grid-cols-2'
                 : navItems.length === 3
                   ? 'grid-cols-3'
-                  : 'grid-cols-4'
+                  : navItems.length === 4
+                    ? 'grid-cols-4'
+                    : 'grid-cols-5'
           }`}
         >
           {navItems.map((item) => {
@@ -874,7 +900,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                 </div>
 
                 <span
-                  className={`text-xs font-extrabold tracking-tight leading-none text-center truncate max-w-full ${
+                  className={`font-extrabold tracking-tight leading-none text-center truncate max-w-full ${
+                    navItems.length >= 5 ? 'text-[10px] sm:text-xs' : 'text-xs'
+                  } ${
                     active ? 'text-white' : 'text-slate-800'
                   }`}
                 >

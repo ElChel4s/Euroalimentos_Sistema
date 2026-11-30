@@ -1,12 +1,11 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
 import {
   MisPedidosList,
   type DetallePedidoVendedorItem,
   type PedidoVendedorItem,
 } from '@/components/vendedor/MisPedidosList';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoPedidoEnum,
@@ -81,13 +80,7 @@ function toBoliviaDateYmd(isoOrDate: string | Date): string {
 }
 
 async function MisPedidosContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'VENDEDOR' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['VENDEDOR', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
 

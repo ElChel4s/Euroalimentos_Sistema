@@ -1,8 +1,7 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import { BandejaDespachoClient } from '@/components/despacho/BandejaDespachoClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import {
   buildPerfilDespachadorResumen,
   mapPedidoDespachoRow,
@@ -14,13 +13,7 @@ import {
 import { createClient } from '@/lib/supabase/server';
 
 async function DespachoContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'DESPACHADOR' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['DESPACHADOR', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
 

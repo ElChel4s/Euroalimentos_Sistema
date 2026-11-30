@@ -8,6 +8,14 @@ import { createClient } from '@/lib/supabase/server';
 import { getRoleHomeRoute } from '@/lib/utils/roles';
 import type { RolUsuarioEnum } from '@/types/database.types';
 
+const VALID_ROLES = new Set<RolUsuarioEnum>([
+  'VENDEDOR',
+  'DESPACHADOR',
+  'PRODUCCION',
+  'REPARTIDOR',
+  'ADMINISTRADOR',
+]);
+
 export type AuthActionState = {
   error?: string;
 } | null;
@@ -375,12 +383,19 @@ export async function verificarUsuarioLoginAction(
     };
   }
 
+  if (!res.rol || !VALID_ROLES.has(res.rol)) {
+    return {
+      ok: false,
+      error: 'El usuario no tiene un rol operativo válido asignado.',
+    };
+  }
+
   return {
     ok: true,
     data: {
       username: res.username ?? cleanUsername,
       nombre_completo: res.nombre_completo ?? cleanUsername,
-      rol: res.rol ?? 'VENDEDOR',
+      rol: res.rol,
       requiere_cambio_clave: Boolean(res.requiere_cambio_clave),
     },
   };
@@ -424,7 +439,7 @@ export async function completarCambioClaveYLoginAction(
   }
 
   const email = `${cleanUsername}@euroalimentos.com`;
-  let rolUsuario: RolUsuarioEnum = 'VENDEDOR';
+  let rolUsuario: RolUsuarioEnum | null = null;
   let idUsuario = 0;
 
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -500,8 +515,19 @@ export async function completarCambioClaveYLoginAction(
       id_usuario?: number;
       rol?: RolUsuarioEnum;
     };
-    rolUsuario = parsed.rol ?? 'VENDEDOR';
+    if (!parsed.rol || !VALID_ROLES.has(parsed.rol)) {
+      return {
+        error: 'El usuario no tiene un rol operativo válido asignado.',
+      };
+    }
+    rolUsuario = parsed.rol;
     idUsuario = Number(parsed.id_usuario ?? 0);
+  }
+
+  if (!rolUsuario) {
+    return {
+      error: 'No se pudo determinar el rol operativo del usuario.',
+    };
   }
 
   // Iniciar sesión automáticamente con la nueva contraseña

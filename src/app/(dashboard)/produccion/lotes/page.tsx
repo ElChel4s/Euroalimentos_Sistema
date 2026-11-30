@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
 import {
   IngresoLotesClient,
@@ -7,7 +6,7 @@ import {
   type ProductoProduccionItem,
 } from '@/components/produccion/IngresoLotesClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type { FormatoProductoEnum, UnidadMedidaEnum } from '@/types/database.types';
 
@@ -54,13 +53,7 @@ function obtenerFechaYCodigoInicialBolivia(): {
 }
 
 async function ProduccionLotesContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'PRODUCCION' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['PRODUCCION', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
 

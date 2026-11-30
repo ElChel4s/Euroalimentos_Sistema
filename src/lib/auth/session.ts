@@ -4,10 +4,12 @@ import { connection } from 'next/server';
 import { redirect } from 'next/navigation';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { getRoleHomeRoute } from '@/lib/utils/roles';
 import type {
   PerfilAdministrador,
   PerfilDespachador,
   PerfilProduccion,
+  PerfilRepartidor,
   PerfilVendedor,
   RolUsuarioEnum,
   UsuarioConPerfil,
@@ -20,12 +22,14 @@ interface UsuarioConPerfilRaw {
   username: string;
   telefono: string | null;
   codigo_empleado_sac: string | null;
+  es_cuenta_compartida: boolean | null;
   rol: RolUsuarioEnum;
   activo: boolean;
   creado_en: string;
   perfil_vendedor: PerfilVendedor | PerfilVendedor[] | null;
   perfil_despachador: PerfilDespachador | PerfilDespachador[] | null;
   perfil_produccion: PerfilProduccion | PerfilProduccion[] | null;
+  perfil_repartidor: PerfilRepartidor | PerfilRepartidor[] | null;
   perfil_administrador: PerfilAdministrador | PerfilAdministrador[] | null;
 }
 
@@ -36,12 +40,14 @@ const USUARIO_CON_PERFIL_SELECT = `
   username,
   telefono,
   codigo_empleado_sac,
+  es_cuenta_compartida,
   rol,
   activo,
   creado_en,
   perfil_vendedor (*),
   perfil_despachador (*),
   perfil_produccion (*),
+  perfil_repartidor (*),
   perfil_administrador (*)
 `;
 
@@ -113,27 +119,43 @@ export const getUsuarioConPerfilActivo = cache(
       username: data.username,
       telefono: data.telefono,
       codigo_empleado_sac: data.codigo_empleado_sac ?? null,
+      es_cuenta_compartida: Boolean(data.es_cuenta_compartida),
       rol: data.rol,
       activo: data.activo,
       creado_en: data.creado_en,
       perfil_vendedor: normalizeOneToOne(data.perfil_vendedor),
       perfil_despachador: normalizeOneToOne(data.perfil_despachador),
       perfil_produccion: normalizeOneToOne(data.perfil_produccion),
+      perfil_repartidor: normalizeOneToOne(data.perfil_repartidor),
       perfil_administrador: normalizeOneToOne(data.perfil_administrador),
     };
   }
 );
 
 /**
+ * Exige que exista un usuario activo cuyo rol esté incluido en `rolesPermitidos`.
+ * Si no está autenticado redirige a `/login`; si su rol no coincide, redirige a su
+ * ruta hogar (`getRoleHomeRoute(usuario.rol)`) evitando bucles con `/login`.
+ */
+export async function requireRolesUsuario(
+  rolesPermitidos: readonly RolUsuarioEnum[]
+): Promise<UsuarioConPerfil> {
+  const usuario = await getUsuarioConPerfilActivo();
+  if (!usuario) {
+    redirect('/login');
+  }
+  if (!rolesPermitidos.includes(usuario.rol)) {
+    redirect(getRoleHomeRoute(usuario.rol));
+  }
+  return usuario;
+}
+
+/**
  * Exige que exista un usuario activo cuyo rol coincida con `rolRequerido`;
- * de lo contrario redirige a `/login`.
+ * de lo contrario redirige a su ruta hogar o a `/login` si no hay sesión.
  */
 export async function requireRolUsuario(
   rolRequerido: RolUsuarioEnum
 ): Promise<UsuarioConPerfil> {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (!usuario || usuario.rol !== rolRequerido) {
-    redirect('/login');
-  }
-  return usuario;
+  return requireRolesUsuario([rolRequerido]);
 }

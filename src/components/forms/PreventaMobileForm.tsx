@@ -5,13 +5,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
-  Banknote,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
-  CreditCard,
   Edit3,
   FileText,
   MapPin,
@@ -25,6 +22,7 @@ import {
   ShoppingBag,
   Store,
   Trash2,
+  UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -40,7 +38,7 @@ import {
   CharcuteriePatternBg,
   PlantCardHeaderStrip,
 } from '@/components/forms/PreventaBrandDecor';
-import type { FormatoProductoEnum, TipoVenta } from '@/types/database.types';
+import type { FormatoProductoEnum } from '@/types/database.types';
 
 export interface PreventaMobileFormProps {
   idVendedor?: number;
@@ -50,13 +48,13 @@ export interface PreventaMobileFormProps {
   categorias: CategoriaPreventaItem[];
   codigoVendedor: string;
   metaDiariaKilos: number;
+  esCuentaCompartida?: boolean;
 }
 
 interface PreventaDraftV1 {
   clienteSeleccionadoId: number | null;
   itemsCarrito: Record<number, number>;
-  tipoVenta: TipoVenta;
-  plazoDias: number;
+  registradoPorNombre: string;
   observaciones: string;
 }
 
@@ -74,7 +72,6 @@ interface LineaPreventa {
 }
 
 const CLIENTES_PAGE_SIZE = 40;
-const PLAZOS_RAPIDOS_DIAS = [7, 15, 30] as const;
 
 function formatearBs(monto: number): string {
   return `Bs. ${monto.toLocaleString('es-BO', {
@@ -125,6 +122,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
   categorias,
   codigoVendedor,
   metaDiariaKilos,
+  esCuentaCompartida = false,
 }) => {
   const router = useRouter();
   const draftStorageKey = `euroalimentos_preventa_draft_v1_${idVendedor ?? codigoVendedor}`;
@@ -147,10 +145,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
   const [limiteClientesVisibles, setLimiteClientesVisibles] =
     useState<number>(CLIENTES_PAGE_SIZE);
 
-  // --- Condición de Pago del Pedido ---
-  const [tipoVenta, setTipoVenta] = useState<TipoVenta>('CONTADO');
-  const [plazoDias, setPlazoDias] = useState<number>(0);
-
   // --- Estado de Modal Nuevo Cliente ---
   const [modalClienteOpen, setModalClienteOpen] = useState(false);
   const [modalResetKey, setModalResetKey] = useState(0);
@@ -169,7 +163,8 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     Record<number, number>
   >({});
 
-  // --- Estado de Observaciones, Persistencia y Envío ---
+  // --- Estado de Observaciones, Cuenta Compartida, Persistencia y Envío ---
+  const [registradoPorNombre, setRegistradoPorNombre] = useState('');
   const [observaciones, setObservaciones] = useState('');
   const [hidratacionLista, setHidratacionLista] = useState(false);
   const [borradorRestaurado, setBorradorRestaurado] = useState(false);
@@ -220,30 +215,25 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
             typeof parsed.observaciones === 'string'
               ? parsed.observaciones
               : '';
-          const tipoVentaValido: TipoVenta =
-            parsed.tipoVenta === 'CREDITO' ? 'CREDITO' : 'CONTADO';
-          const plazoNum = Math.trunc(Number(parsed.plazoDias ?? 0));
-          const plazoValido =
-            tipoVentaValido === 'CREDITO'
-              ? plazoNum > 0
-                ? plazoNum
-                : clienteValido?.plazo_dias && clienteValido.plazo_dias > 0
-                  ? clienteValido.plazo_dias
-                  : 7
-              : 0;
+          const registradoPorValido =
+            typeof parsed.registradoPorNombre === 'string'
+              ? parsed.registradoPorNombre
+              : '';
 
           const hayContenido =
             clienteValido !== null ||
             Object.keys(itemsValidos).length > 0 ||
-            obsValida.trim().length > 0;
+            obsValida.trim().length > 0 ||
+            registradoPorValido.trim().length > 0;
 
           if (hayContenido) {
             if (clienteValido) setClienteSeleccionado(clienteValido);
             if (Object.keys(itemsValidos).length > 0) {
               setCantidadPorProducto(itemsValidos);
             }
-            setTipoVenta(tipoVentaValido);
-            setPlazoDias(plazoValido);
+            if (registradoPorValido) {
+              setRegistradoPorNombre(registradoPorValido);
+            }
             if (obsValida) setObservaciones(obsValida);
             setBorradorRestaurado(true);
           }
@@ -262,13 +252,14 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftStorageKey]);
 
-  // --- Auto-guardado en localStorage al modificar cliente, ítems, pago u obs ---
+  // --- Auto-guardado en localStorage al modificar cliente, ítems u obs ---
   useEffect(() => {
     if (!hidratacionLista) return;
     try {
       const sinContenido =
         !clienteSeleccionado &&
         Object.keys(cantidadPorProducto).length === 0 &&
+        !registradoPorNombre.trim() &&
         !observaciones.trim();
 
       if (sinContenido) {
@@ -279,8 +270,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       const payload: PreventaDraftV1 = {
         clienteSeleccionadoId: clienteSeleccionado?.id_cliente ?? null,
         itemsCarrito: cantidadPorProducto,
-        tipoVenta,
-        plazoDias,
+        registradoPorNombre,
         observaciones,
       };
       window.localStorage.setItem(draftStorageKey, JSON.stringify(payload));
@@ -292,8 +282,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     draftStorageKey,
     clienteSeleccionado,
     cantidadPorProducto,
-    tipoVenta,
-    plazoDias,
+    registradoPorNombre,
     observaciones,
   ]);
 
@@ -305,8 +294,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     }
     setClienteSeleccionado(null);
     setCantidadPorProducto({});
-    setTipoVenta('CONTADO');
-    setPlazoDias(0);
+    setRegistradoPorNombre('');
     setObservaciones('');
     setBorradorRestaurado(false);
     setPasoActivo('cliente');
@@ -447,38 +435,16 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     actualizarCantidad(idProducto, actual + delta);
   };
 
-  // --- Selección de Cliente + Preselección Condición de Pago ---
+  // --- Selección de Cliente ---
   const aplicarClienteSeleccionado = (
     cliente: ClientePreventaItem,
     avanzarCatalogo = false
   ) => {
     setClienteSeleccionado(cliente);
-    const formaHabitual: TipoVenta =
-      cliente.forma_pago_habitual === 'CREDITO' ? 'CREDITO' : 'CONTADO';
-    setTipoVenta(formaHabitual);
-    setPlazoDias(
-      formaHabitual === 'CREDITO'
-        ? cliente.plazo_dias && cliente.plazo_dias > 0
-          ? cliente.plazo_dias
-          : 7
-        : 0
-    );
     setFeedbackBanner(null);
     setSheetClienteOpen(false);
     if (avanzarCatalogo) {
       setPasoActivo('catalogo');
-    }
-  };
-
-  const handleCambiarTipoVenta = (nuevoTipo: TipoVenta) => {
-    setTipoVenta(nuevoTipo);
-    if (nuevoTipo === 'CONTADO') {
-      setPlazoDias(0);
-    } else {
-      const plazoCliente = clienteSeleccionado?.plazo_dias ?? 0;
-      setPlazoDias((prev) =>
-        prev > 0 ? prev : plazoCliente > 0 ? plazoCliente : 7
-      );
     }
   };
 
@@ -530,10 +496,11 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       return;
     }
 
-    if (tipoVenta === 'CREDITO' && (!Number.isFinite(plazoDias) || plazoDias <= 0)) {
+    if (esCuentaCompartida && !registradoPorNombre.trim()) {
       setFeedbackBanner({
         tipo: 'error',
-        mensaje: 'Indique los días de plazo para un pedido a CRÉDITO.',
+        mensaje:
+          'Ingrese el Nombre y Apellido de quien registra este pedido antes de confirmar la preventa.',
       });
       setPasoActivo('detalle');
       return;
@@ -546,8 +513,8 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       const resultado = await registrarPreventaAction({
         id_cliente: clienteSeleccionado.id_cliente,
         observaciones: observaciones.trim(),
-        tipo_venta: tipoVenta,
-        plazo_dias: tipoVenta === 'CREDITO' ? plazoDias : 0,
+        observacion_preventa: observaciones.trim(),
+        registrado_por_nombre: registradoPorNombre.trim() || undefined,
         items: lineasActivas.map((l) => ({
           id_producto: l.id_producto,
           kilos_estimados: l.kilos_estimados,
@@ -565,7 +532,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       setFeedbackBanner({
         tipo: 'ok',
         idPedido: resultado.id_pedido,
-        mensaje: `Preventa #${resultado.id_pedido} (${tipoVenta}${tipoVenta === 'CREDITO' ? ` ${plazoDias}d` : ''}) registrada: ${clienteSeleccionado.nombre_comercial} · ${formatearKilos(totales.totalKilos)} kg · ${formatearBs(totales.totalBs)}`,
+        mensaje: `Preventa #${resultado.id_pedido} registrada: ${clienteSeleccionado.nombre_comercial} · ${formatearKilos(totales.totalKilos)} kg · ${formatearBs(totales.totalBs)}`,
       });
 
       try {
@@ -575,10 +542,9 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       }
       setBorradorRestaurado(false);
       setCantidadPorProducto({});
+      setRegistradoPorNombre('');
       setObservaciones('');
       setClienteSeleccionado(null);
-      setTipoVenta('CONTADO');
-      setPlazoDias(0);
       setPasoActivo('cliente');
       router.refresh();
     } catch {
@@ -610,26 +576,8 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                 {cliente.codigo_cliente_sac}
               </span>
             </div>
-            <span
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-black uppercase ${
-                cliente.forma_pago_habitual === 'CREDITO'
-                  ? 'bg-sky-100 text-sky-900'
-                  : 'bg-slate-200 text-slate-800'
-              }`}
-            >
-              {cliente.forma_pago_habitual === 'CREDITO' ? (
-                <>
-                  <CreditCard className="h-3 w-3" />
-                  <span>
-                    Habitual: Crédito ({cliente.plazo_dias || 7}d)
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Banknote className="h-3 w-3" />
-                  <span>Habitual: Contado</span>
-                </>
-              )}
+            <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-black uppercase text-emerald-900">
+              Cliente activo
             </span>
           </div>
 
@@ -694,93 +642,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       </div>
     );
   };
-
-  // --- Selector de Condición de Pago Reutilizable ---
-  const renderSelectorCondicionPago = (compact = false) => (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
-          Condición de Pago del Pedido
-        </span>
-        {clienteSeleccionado &&
-          (clienteSeleccionado.limite_credito_bs ?? 0) > 0 && (
-            <span className="font-mono text-[10px] font-bold text-slate-500">
-              Límite: {formatearBs(clienteSeleccionado.limite_credito_bs ?? 0)}
-            </span>
-          )}
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => handleCambiarTipoVenta('CONTADO')}
-          className={`touch-manipulation flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-xs font-black uppercase transition ${
-            tipoVenta === 'CONTADO'
-              ? 'border-slate-950 bg-slate-900 text-[#FFCD00] shadow-sm'
-              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          <Banknote className="h-4 w-4 shrink-0" strokeWidth={2.3} />
-          <span>CONTADO</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleCambiarTipoVenta('CREDITO')}
-          className={`touch-manipulation flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-xs font-black uppercase transition ${
-            tipoVenta === 'CREDITO'
-              ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-sm'
-              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          <CreditCard className="h-4 w-4 shrink-0" strokeWidth={2.3} />
-          <span>CRÉDITO</span>
-        </button>
-      </div>
-
-      {tipoVenta === 'CREDITO' && (
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2.5">
-          <div className="flex items-center gap-1.5">
-            <Clock className="h-3.5 w-3.5 text-[#C8102E]" />
-            <span className="text-[11px] font-extrabold text-slate-700">
-              Plazo (días):
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {PLAZOS_RAPIDOS_DIAS.map((dias) => (
-              <button
-                key={dias}
-                type="button"
-                onClick={() => setPlazoDias(dias)}
-                className={`touch-manipulation min-h-[44px] rounded-lg border px-3 font-mono text-xs font-black transition ${
-                  plazoDias === dias
-                    ? 'border-slate-900 bg-[#FFCD00] text-slate-950'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {dias}d
-              </button>
-            ))}
-            <input
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              aria-label="Días de plazo de crédito"
-              value={plazoDias === 0 ? '' : String(plazoDias)}
-              onChange={(e) => {
-                const dig = e.target.value.replace(/\D/g, '');
-                setPlazoDias(dig === '' ? 0 : Number.parseInt(dig, 10));
-              }}
-              className={`min-h-[44px] rounded-lg border-2 border-slate-300 bg-white px-2 text-center font-mono text-xs font-black text-slate-900 focus:border-[#C8102E] focus:outline-none ${
-                compact ? 'w-16' : 'w-20'
-              }`}
-              placeholder="días"
-            />
-          </div>
-        </div>
-      )}
-    </div>
-  );
 
   return (
     <div className="relative flex w-full flex-col overflow-x-hidden rounded-2xl bg-[#F1F5F9]/80 pb-28 text-slate-900 md:pb-24 lg:h-[calc(100dvh-5rem)] lg:max-h-[840px] lg:overflow-hidden lg:pb-0">
@@ -1016,7 +877,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                         id="paso-cliente-titulo"
                         className="text-sm font-black uppercase tracking-tight text-slate-900"
                       >
-                        Cliente y Pago
+                        Seleccionar Cliente
                       </h2>
                       <p className="text-[11px] font-medium text-slate-500">
                         Cartera activa: {clientes.length} clientes SAC
@@ -1071,12 +932,11 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                   <ChevronDown className="h-5 w-5 shrink-0 text-slate-500" />
                 </button>
 
-                {/* Ficha Comercial Compacta + Banner de Observación + Condición de Pago */}
+                {/* Ficha Comercial Compacta + Banner de Observación */}
                 <div className="mt-3.5 space-y-3">
                   {clienteSeleccionado ? (
                     <>
                       {renderFichaClienteCompacta(clienteSeleccionado)}
-                      {renderSelectorCondicionPago(false)}
 
                       <button
                         type="button"
@@ -1160,15 +1020,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                       + Elegir cliente ({clientes.length})
                     </button>
                   )}
-                </div>
-
-                <div className="mt-3 hidden rounded-lg border border-slate-200/80 bg-slate-50/90 p-2.5 text-[11px] font-semibold text-slate-500 lg:block">
-                  Pago actual:{' '}
-                  <strong className="text-slate-900">
-                    {tipoVenta === 'CREDITO'
-                      ? `CRÉDITO (${plazoDias}d)`
-                      : 'CONTADO'}
-                  </strong>
                 </div>
               </div>
             )}
@@ -1325,8 +1176,8 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                               : 'border-slate-200 bg-white/95 hover:border-slate-300'
                           }`}
                         >
-                          {/* Fila 1: Badges + Nombre + Precio */}
-                          <div className="min-w-0 space-y-1.5">
+                          {/* Fila 1: Badges de SKU/Formato + Nombre + Banda Prominente Stock/Precio */}
+                          <div className="min-w-0 space-y-2">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
                                 {producto.codigo_sku}
@@ -1357,39 +1208,54 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                                   }
                                 </span>
                               )}
-
-                              {requiereProduccion ? (
-                                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-black uppercase text-[#C8102E]">
-                                  <AlertTriangle
-                                    className="h-3 w-3 shrink-0"
-                                    strokeWidth={2.5}
-                                  />
-                                  Requiere Producción
-                                </span>
-                              ) : (
-                                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-emerald-100/90 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                                  Disponible
-                                </span>
-                              )}
                             </div>
 
-                            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                              <h3 className="text-base font-bold leading-snug text-slate-900">
-                                {producto.nombre_producto}
-                              </h3>
+                            <h3 className="text-base font-extrabold leading-snug text-slate-900">
+                              {producto.nombre_producto}
+                            </h3>
+
+                            {/* Banda destacada: Stock Disponible vs. Precio */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/90 px-2.5 py-2">
+                              {producto.stock_disponible_kilos <= 0 ||
+                              requiereProduccion ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-lg border-2 border-[#C8102E] bg-red-100 px-2.5 py-1 font-mono text-sm font-black tabular-nums text-[#9E0B22] shadow-2xs">
+                                  <AlertTriangle
+                                    className="h-4 w-4 shrink-0 text-[#C8102E]"
+                                    strokeWidth={2.5}
+                                  />
+                                  <span>
+                                    Stock:{' '}
+                                    {formatearKilos(
+                                      producto.stock_disponible_kilos
+                                    )}{' '}
+                                    kg · Req. Producción
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 rounded-lg border-2 border-emerald-400 bg-emerald-100/90 px-2.5 py-1 font-mono text-sm font-black tabular-nums text-emerald-950 shadow-2xs">
+                                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-600" />
+                                  <span>
+                                    Disponible:{' '}
+                                    {formatearKilos(
+                                      producto.stock_disponible_kilos
+                                    )}{' '}
+                                    kg
+                                  </span>
+                                </span>
+                              )}
+
                               <div className="flex flex-wrap items-center gap-2">
                                 {esUnidad ? (
-                                  <span className="whitespace-nowrap font-mono text-sm font-bold tabular-nums text-slate-800">
+                                  <span className="whitespace-nowrap font-mono text-sm font-extrabold tabular-nums text-slate-900">
                                     {formatearBs(precioPorUnidad)} / unid.
                                   </span>
                                 ) : (
-                                  <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-slate-700">
+                                  <span className="whitespace-nowrap font-mono text-sm font-extrabold tabular-nums text-slate-900">
                                     {formatearBs(producto.precio_kilo_bs)}/kg
                                   </span>
                                 )}
                                 {tieneCantidad && (
-                                  <span className="whitespace-nowrap rounded bg-[#FFCD00]/75 px-2 py-0.5 font-mono text-xs font-black tabular-nums text-slate-950">
+                                  <span className="whitespace-nowrap rounded-md bg-[#FFCD00]/85 px-2 py-0.5 font-mono text-xs font-black tabular-nums text-slate-950">
                                     {esUnidad
                                       ? `${cantidadIngresada} unid. · ${kilosEquivalentes.toFixed(3)} kg = ${formatearBs(subtotalProducto)}`
                                       : `= ${formatearBs(subtotalProducto)}`}
@@ -1674,11 +1540,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                   )}
                 </div>
 
-                {/* Condición de Pago (siempre visible y editable en el cierre) */}
-                <div className="mt-2.5 shrink-0">
-                  {renderSelectorCondicionPago(true)}
-                </div>
-
                 {/* Resumen Consolidado de Totales */}
                 <div className="mt-2.5 shrink-0 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/90 p-3">
                   <div className="hidden items-start justify-between gap-2 text-xs lg:flex">
@@ -1782,14 +1643,41 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                     </ul>
                   )}
 
-                  {/* Observaciones de Entrega */}
+                  {/* Identificación obligatoria en cuentas compartidas */}
+                  {esCuentaCompartida && (
+                    <div className="shrink-0 rounded-xl border-2 border-[#FFCD00] bg-amber-50/80 p-3">
+                      <label
+                        htmlFor="registrado-por-preventa"
+                        className="mb-1 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-slate-900"
+                      >
+                        <UserCheck className="h-3.5 w-3.5 text-[#C8102E]" />
+                        <span>Nombre y Apellido de quien registra *</span>
+                      </label>
+                      <input
+                        id="registrado-por-preventa"
+                        type="text"
+                        autoComplete="name"
+                        autoCapitalize="words"
+                        required
+                        maxLength={80}
+                        value={registradoPorNombre}
+                        onChange={(e) =>
+                          setRegistradoPorNombre(e.target.value)
+                        }
+                        placeholder="Ej. Juan Pérez"
+                        className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-base font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#C8102E] focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/30"
+                      />
+                    </div>
+                  )}
+
+                  {/* Observaciones del Pedido */}
                   <div className="shrink-0">
                     <label
                       htmlFor="obs-preventa"
                       className="mb-1 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-slate-700"
                     >
                       <FileText className="h-3.5 w-3.5 text-[#C8102E]" />
-                      <span>Observaciones de Entrega</span>
+                      <span>Observaciones del pedido</span>
                     </label>
                     <input
                       id="obs-preventa"
@@ -1804,7 +1692,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                       {[
                         'Antes 08:30 AM',
                         'Puesto central',
-                        'Contra entrega',
+                        'Entrega prioritaria',
                       ].map((chip) => (
                         <button
                           key={chip}

@@ -14,7 +14,14 @@ export type RolUsuarioEnum =
   | 'VENDEDOR'
   | 'DESPACHADOR'
   | 'PRODUCCION'
+  | 'REPARTIDOR'
   | 'ADMINISTRADOR';
+
+export type RolUsuario = RolUsuarioEnum;
+
+export type ModalidadVenta = 'CONTADO' | 'CREDITO';
+
+export type EstadoCobro = 'PENDIENTE' | 'EFECTIVO' | 'QR' | 'POR_COBRAR';
 
 export type FormatoProductoEnum = 'GRANEL' | 'VACIO' | 'UNIDAD';
 
@@ -52,6 +59,7 @@ export interface Usuario {
   auth_id: string | null;
   requiere_cambio_clave?: boolean;
   codigo_empleado_sac: string | null;
+  es_cuenta_compartida: boolean;
 }
 
 /** Proyección pública/sesión de Usuario sin `password_hash` */
@@ -83,6 +91,14 @@ export interface PerfilProduccion {
   tolerancia_merma_max_pct: number;
 }
 
+/** Subtabla CTI 1:1 para el rol REPARTIDOR (`public.perfil_repartidor`) */
+export interface PerfilRepartidor {
+  id_usuario: number;
+  placa_vehiculo: string | null;
+  zona_ruta_habitual: string | null;
+  puede_editar_monto_cobrado: boolean;
+}
+
 /** Subtabla CTI 1:1 para el rol ADMINISTRADOR (`public.perfil_administrador`) */
 export interface PerfilAdministrador {
   id_usuario: number;
@@ -96,6 +112,7 @@ export interface UsuarioConPerfil extends UsuarioSeguro {
   perfil_vendedor?: PerfilVendedor | null;
   perfil_despachador?: PerfilDespachador | null;
   perfil_produccion?: PerfilProduccion | null;
+  perfil_repartidor?: PerfilRepartidor | null;
   perfil_administrador?: PerfilAdministrador | null;
 }
 
@@ -181,13 +198,22 @@ export interface Pedido {
   id_cliente: number;
   id_vendedor: number;
   id_despachador: number | null;
+  id_repartidor: number | null;
   estado: EstadoPedidoEnum;
   tipo_venta: TipoVenta;
   plazo_dias: number;
+  modalidad_venta: ModalidadVenta | null;
+  plazo_credito_dias: number;
+  estado_cobro: EstadoCobro;
+  monto_cobrado_bs: number | null;
+  registrado_por_nombre: string | null;
+  observacion_preventa: string | null;
+  observacion_entrega: string | null;
   es_pedido_cortesia_pura: boolean;
   observaciones: string | null;
   fecha_preventa: string;
   fecha_despacho: string | null;
+  fecha_entrega: string | null;
 }
 
 /**

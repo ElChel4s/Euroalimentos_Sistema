@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
 import { obtenerVentasDesglosadasSacAction } from '@/actions/admin.actions';
 import {
@@ -7,7 +6,7 @@ import {
   type PerfilAdminReportes,
 } from '@/components/admin/ReportesSacClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 
 const TIMEZONE_BOLIVIA = 'America/La_Paz';
 
@@ -21,10 +20,7 @@ function obtenerFechaHoyBoliviaIso(): string {
 }
 
 async function ReportesSacContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['ADMINISTRADOR']);
 
   const ventasRes = await obtenerVentasDesglosadasSacAction({ limit: 3000 });
 

@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
 import type {
   ClienteSacAdminRow,
@@ -9,7 +8,7 @@ import type {
 } from '@/actions/admin.actions';
 import { CatalogoAdminClient } from '@/components/admin/CatalogoAdminClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type {
   FormatoProductoEnum,
@@ -33,15 +32,23 @@ interface ProductoQueryRaw {
   activo: boolean;
 }
 
+interface PerfilRepartidorRaw {
+  placa_vehiculo: string | null;
+  zona_ruta_habitual: string | null;
+  puede_editar_monto_cobrado: boolean;
+}
+
 interface UsuarioQueryRaw {
   id_usuario: number;
   nombre_completo: string;
   username: string;
   telefono: string | null;
   codigo_empleado_sac?: string | null;
+  es_cuenta_compartida?: boolean;
   rol: RolUsuarioEnum;
   activo: boolean;
   requiere_cambio_clave?: boolean;
+  perfil_repartidor?: PerfilRepartidorRaw | PerfilRepartidorRaw[] | null;
 }
 
 interface ZonaQueryRaw {
@@ -70,10 +77,7 @@ interface ClienteQueryRaw {
 }
 
 async function AdminCatalogoContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['ADMINISTRADOR']);
 
   const supabase = await createClient();
 
@@ -88,7 +92,7 @@ async function AdminCatalogoContent() {
       supabase
         .from('usuarios')
         .select(
-          'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, rol, activo, requiere_cambio_clave'
+          'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, es_cuenta_compartida, rol, activo, requiere_cambio_clave, perfil_repartidor ( placa_vehiculo, zona_ruta_habitual, puede_editar_monto_cobrado )'
         )
         .order('id_usuario', { ascending: true }),
       supabase
@@ -160,16 +164,32 @@ async function AdminCatalogoContent() {
     activo: Boolean(p.activo),
   }));
 
-  const usuarios: UsuarioSistemaAdminRow[] = usuariosRowsRaw.map((u) => ({
-    id_usuario: u.id_usuario,
-    nombre_completo: u.nombre_completo,
-    username: u.username,
-    telefono: u.telefono ?? '',
-    codigo_empleado_sac: u.codigo_empleado_sac ?? null,
-    rol: u.rol,
-    activo: Boolean(u.activo),
-    requiere_cambio_clave: Boolean(u.requiere_cambio_clave),
-  }));
+  const usuarios: UsuarioSistemaAdminRow[] = usuariosRowsRaw.map((u) => {
+    const repRaw = Array.isArray(u.perfil_repartidor)
+      ? (u.perfil_repartidor[0] ?? null)
+      : (u.perfil_repartidor ?? null);
+
+    return {
+      id_usuario: u.id_usuario,
+      nombre_completo: u.nombre_completo,
+      username: u.username,
+      telefono: u.telefono ?? '',
+      codigo_empleado_sac: u.codigo_empleado_sac ?? null,
+      es_cuenta_compartida: Boolean(u.es_cuenta_compartida),
+      rol: u.rol,
+      activo: Boolean(u.activo),
+      requiere_cambio_clave: Boolean(u.requiere_cambio_clave),
+      perfil_repartidor: repRaw
+        ? {
+            placa_vehiculo: repRaw.placa_vehiculo ?? null,
+            zona_ruta_habitual: repRaw.zona_ruta_habitual ?? null,
+            puede_editar_monto_cobrado: Boolean(
+              repRaw.puede_editar_monto_cobrado ?? true
+            ),
+          }
+        : null,
+    };
+  });
 
   const zonas: ZonaMercadoAdminRow[] = (
     (zonasRes.data ?? []) as ZonaQueryRaw[]

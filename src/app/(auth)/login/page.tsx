@@ -14,12 +14,18 @@ import {
   EuroalimentosEmblem,
 } from '@/components/forms/LoginBranding';
 import { LoginForm } from '@/components/forms/LoginForm';
+import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import { getRoleHomeRoute } from '@/lib/utils/roles';
-import type { RolUsuarioEnum } from '@/types/database.types';
 
 async function LoginSessionGate() {
   await connection();
+  const usuarioActivo = await getUsuarioConPerfilActivo();
+
+  if (usuarioActivo) {
+    redirect(getRoleHomeRoute(usuarioActivo.rol));
+  }
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -28,16 +34,13 @@ async function LoginSessionGate() {
   let initialError: string | null = null;
 
   if (user) {
-    const { data: usuario } = await supabase
+    const { data: usuarioInactivo } = await supabase
       .from('usuarios')
-      .select('rol, activo')
+      .select('activo')
       .eq('auth_id', user.id)
-      .maybeSingle<{ rol: RolUsuarioEnum; activo: boolean }>();
+      .maybeSingle<{ activo: boolean }>();
 
-    if (usuario) {
-      if (usuario.activo) {
-        redirect(getRoleHomeRoute(usuario.rol));
-      }
+    if (usuarioInactivo && !usuarioInactivo.activo) {
       initialError = 'Su cuenta está desactivada. Contacte a Gerencia.';
     }
   }

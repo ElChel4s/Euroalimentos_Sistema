@@ -74,6 +74,11 @@ const DESCRIPCION_ROLES: Record<
     funcion: 'Ingreso de lotes y empaque al vacío',
     badgeClass: 'border-purple-300 bg-purple-50 text-purple-900',
   },
+  REPARTIDOR: {
+    etiqueta: 'REPARTIDOR',
+    funcion: 'Entrega en calle y registro de cobros',
+    badgeClass: 'border-orange-300 bg-orange-50 text-orange-900',
+  },
   ADMINISTRADOR: {
     etiqueta: 'ADMINISTRADOR',
     funcion: 'Auditoría y reportes SAC',
@@ -288,6 +293,9 @@ export function CatalogoAdminClient({
     username: string;
     password: string;
     telefono: string;
+    es_cuenta_compartida: boolean;
+    placa_vehiculo: string;
+    zona_ruta_habitual: string;
     rol: RolUsuarioEnum;
     activo: boolean;
   }>({
@@ -296,6 +304,9 @@ export function CatalogoAdminClient({
     username: '',
     password: '',
     telefono: '',
+    es_cuenta_compartida: false,
+    placa_vehiculo: '',
+    zona_ruta_habitual: '',
     rol: 'VENDEDOR',
     activo: true,
   });
@@ -627,6 +638,9 @@ export function CatalogoAdminClient({
       username: '',
       password: '',
       telefono: '',
+      es_cuenta_compartida: false,
+      placa_vehiculo: '',
+      zona_ruta_habitual: '',
       rol: 'VENDEDOR',
       activo: true,
     });
@@ -641,6 +655,9 @@ export function CatalogoAdminClient({
       username: u.username,
       password: '',
       telefono: u.telefono,
+      es_cuenta_compartida: Boolean(u.es_cuenta_compartida),
+      placa_vehiculo: u.perfil_repartidor?.placa_vehiculo ?? '',
+      zona_ruta_habitual: u.perfil_repartidor?.zona_ruta_habitual ?? '',
       rol: u.rol,
       activo: u.activo,
     });
@@ -678,6 +695,15 @@ export function CatalogoAdminClient({
         nombre_completo: formUsr.nombre_completo.trim(),
         username: usernameLimpio,
         telefono: formUsr.telefono.trim(),
+        es_cuenta_compartida: formUsr.es_cuenta_compartida,
+        placa_vehiculo:
+          formUsr.rol === 'REPARTIDOR'
+            ? formUsr.placa_vehiculo.trim().toUpperCase() || null
+            : null,
+        zona_ruta_habitual:
+          formUsr.rol === 'REPARTIDOR'
+            ? formUsr.zona_ruta_habitual.trim() || null
+            : null,
         rol: formUsr.rol,
         activo: formUsr.activo,
         password: formUsr.password.trim() || undefined,
@@ -1568,6 +1594,7 @@ export function CatalogoAdminClient({
                     'VENDEDOR',
                     'DESPACHADOR',
                     'PRODUCCION',
+                    'REPARTIDOR',
                     'ADMINISTRADOR',
                   ] as const
                 ).map((rol) => (
@@ -1656,9 +1683,24 @@ export function CatalogoAdminClient({
                             <span className="font-bold text-slate-900">
                               {u.nombre_completo}
                             </span>
+                            {u.es_cuenta_compartida && (
+                              <span className="rounded border border-sky-300 bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-sky-900">
+                                Cuenta compartida
+                              </span>
+                            )}
                           </div>
                           <div className="mt-0.5 font-mono text-xs tabular-nums text-slate-500">
                             Tel: {u.telefono || '—'}
+                            {u.rol === 'REPARTIDOR' &&
+                              (u.perfil_repartidor?.placa_vehiculo ||
+                                u.perfil_repartidor?.zona_ruta_habitual) && (
+                                <span className="ml-2 text-orange-800">
+                                  · {u.perfil_repartidor?.placa_vehiculo || 'S/P'}{' '}
+                                  {u.perfil_repartidor?.zona_ruta_habitual
+                                    ? `(${u.perfil_repartidor.zona_ruta_habitual})`
+                                    : ''}
+                                </span>
+                              )}
                           </div>
                         </td>
 
@@ -1767,8 +1809,23 @@ export function CatalogoAdminClient({
                       </span>
                     )}
                     <span>{u.nombre_completo}</span>
+                    {u.es_cuenta_compartida && (
+                      <span className="rounded border border-sky-300 bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-sky-900">
+                        Cuenta compartida
+                      </span>
+                    )}
                   </h3>
                   <p className="text-xs text-slate-500">{rolMeta.funcion}</p>
+                  {u.rol === 'REPARTIDOR' &&
+                    (u.perfil_repartidor?.placa_vehiculo ||
+                      u.perfil_repartidor?.zona_ruta_habitual) && (
+                      <p className="mt-1 font-mono text-[11px] font-bold text-orange-800">
+                        {u.perfil_repartidor?.placa_vehiculo || 'S/P'}{' '}
+                        {u.perfil_repartidor?.zona_ruta_habitual
+                          ? `· ${u.perfil_repartidor.zona_ruta_habitual}`
+                          : ''}
+                      </p>
+                    )}
 
                   {u.requiere_cambio_clave && (
                     <div className="mt-2 inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-950">
@@ -2591,6 +2648,7 @@ export function CatalogoAdminClient({
                       'VENDEDOR',
                       'DESPACHADOR',
                       'PRODUCCION',
+                      'REPARTIDOR',
                       'ADMINISTRADOR',
                     ] as const
                   ).map((rolOption) => {
@@ -2624,6 +2682,65 @@ export function CatalogoAdminClient({
                     );
                   })}
                 </div>
+              </div>
+
+              {formUsr.rol === 'REPARTIDOR' && (
+                <div className="grid grid-cols-1 gap-4 rounded-xl border-2 border-orange-200 bg-orange-50/60 p-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block font-mono text-xs font-bold uppercase text-orange-950">
+                      Placa del Vehículo
+                    </label>
+                    <input
+                      type="text"
+                      value={formUsr.placa_vehiculo}
+                      onChange={(e) =>
+                        setFormUsr({
+                          ...formUsr,
+                          placa_vehiculo: e.target.value.toUpperCase(),
+                        })
+                      }
+                      placeholder="Ej: 4582-KLP"
+                      className="min-h-[46px] w-full rounded-xl border-2 border-orange-200 bg-white px-3.5 font-mono text-sm font-bold uppercase text-slate-900 focus:border-[#C8102E] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block font-mono text-xs font-bold uppercase text-orange-950">
+                      Zona / Ruta Habitual
+                    </label>
+                    <input
+                      type="text"
+                      value={formUsr.zona_ruta_habitual}
+                      onChange={(e) =>
+                        setFormUsr({
+                          ...formUsr,
+                          zona_ruta_habitual: e.target.value,
+                        })
+                      }
+                      placeholder="Ej: Villa Fátima / El Alto"
+                      className="min-h-[46px] w-full rounded-xl border-2 border-orange-200 bg-white px-3.5 text-sm font-semibold text-slate-900 focus:border-[#C8102E] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <div>
+                  <span className="block text-sm font-bold text-slate-900">
+                    Cuenta Compartida (Multi-Vendedor)
+                  </span>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Para cuentas tipo VENDEDOR VARIOS; exige indicar quién
+                    registra cada preventa.
+                  </span>
+                </div>
+                <ActiveSwitch
+                  checked={formUsr.es_cuenta_compartida}
+                  label={formUsr.es_cuenta_compartida ? 'Sí' : 'No'}
+                  onChange={(val) =>
+                    setFormUsr({ ...formUsr, es_cuenta_compartida: val })
+                  }
+                />
               </div>
 
               <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">

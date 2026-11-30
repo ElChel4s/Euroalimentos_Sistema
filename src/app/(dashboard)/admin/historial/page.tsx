@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
 import {
   AuditorVentasAdminClient,
@@ -8,11 +7,13 @@ import {
   type PerfilAdminResumen,
 } from '@/components/admin/AuditorVentasAdminClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type {
+  EstadoCobro,
   EstadoPedidoEnum,
   FormatoProductoEnum,
+  ModalidadVenta,
   TipoVenta,
   UnidadMedidaEnum,
 } from '@/types/database.types';
@@ -69,6 +70,15 @@ interface PedidoAdminRowRaw {
   estado: EstadoPedidoEnum;
   tipo_venta: TipoVenta | null;
   plazo_dias: number | null;
+  registrado_por_nombre: string | null;
+  observacion_preventa: string | null;
+  id_repartidor: number | null;
+  modalidad_venta: ModalidadVenta | null;
+  plazo_credito_dias: number | null;
+  estado_cobro: EstadoCobro | null;
+  monto_cobrado_bs: number | null;
+  observacion_entrega: string | null;
+  fecha_entrega: string | null;
   es_pedido_cortesia_pura: boolean;
   observaciones: string | null;
   fecha_preventa: string;
@@ -95,10 +105,7 @@ function obtenerFechaHoyBoliviaIso(): string {
 }
 
 async function AdminHistorialContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['ADMINISTRADOR']);
 
   const supabase = await createClient();
 
@@ -112,6 +119,15 @@ async function AdminHistorialContent() {
       estado,
       tipo_venta,
       plazo_dias,
+      registrado_por_nombre,
+      observacion_preventa,
+      id_repartidor,
+      modalidad_venta,
+      plazo_credito_dias,
+      estado_cobro,
+      monto_cobrado_bs,
+      observacion_entrega,
+      fecha_entrega,
       es_pedido_cortesia_pura,
       observaciones,
       fecha_preventa,
@@ -179,24 +195,27 @@ async function AdminHistorialContent() {
 
   const rows = (data ?? []) as unknown as PedidoAdminRowRaw[];
 
-  const adminIds = Array.from(
-    new Set(
-      rows
+  const usuarioIds = Array.from(
+    new Set([
+      ...rows
         .map((r) => normalizeRelation(r.anulaciones_pedido)?.id_administrador)
-        .filter((id): id is number => typeof id === 'number' && id > 0)
-    )
+        .filter((id): id is number => typeof id === 'number' && id > 0),
+      ...rows
+        .map((r) => r.id_repartidor)
+        .filter((id): id is number => typeof id === 'number' && id > 0),
+    ])
   );
 
-  const adminNombreMap = new Map<number, string>();
-  if (adminIds.length > 0) {
-    const { data: adminsData } = await supabase
+  const usuarioNombreMap = new Map<number, string>();
+  if (usuarioIds.length > 0) {
+    const { data: usuariosData } = await supabase
       .from('usuarios')
       .select('id_usuario, nombre_completo')
-      .in('id_usuario', adminIds);
+      .in('id_usuario', usuarioIds);
 
-    (adminsData ?? []).forEach(
-      (adm: { id_usuario: number; nombre_completo: string }) => {
-        adminNombreMap.set(adm.id_usuario, adm.nombre_completo);
+    (usuariosData ?? []).forEach(
+      (usr: { id_usuario: number; nombre_completo: string }) => {
+        usuarioNombreMap.set(usr.id_usuario, usr.nombre_completo);
       }
     );
   }
@@ -208,8 +227,12 @@ async function AdminHistorialContent() {
     const despachadorRel = normalizeRelation(row.despachador);
     const anulacionRel = normalizeRelation(row.anulaciones_pedido);
     const adminNombre = anulacionRel
-      ? adminNombreMap.get(anulacionRel.id_administrador)
+      ? usuarioNombreMap.get(anulacionRel.id_administrador)
       : undefined;
+    const repartidorNombre =
+      row.id_repartidor && row.id_repartidor > 0
+        ? usuarioNombreMap.get(row.id_repartidor)
+        : undefined;
 
     const detalles: DetallePedidoAuditoriaItem[] = (row.detalle_pedidos ?? [])
       .map((det) => {
@@ -260,6 +283,25 @@ async function AdminHistorialContent() {
       estado: row.estado,
       tipo_venta: row.tipo_venta === 'CREDITO' ? 'CREDITO' : 'CONTADO',
       plazo_dias: Number(row.plazo_dias ?? 0),
+      registrado_por_nombre: row.registrado_por_nombre ?? null,
+      observacion_preventa: row.observacion_preventa ?? null,
+      id_repartidor: row.id_repartidor ?? null,
+      modalidad_venta:
+        row.modalidad_venta ??
+        (row.tipo_venta === 'CREDITO' ? 'CREDITO' : 'CONTADO'),
+      plazo_credito_dias:
+        row.plazo_credito_dias !== null && row.plazo_credito_dias !== undefined
+          ? Number(row.plazo_credito_dias)
+          : row.plazo_dias !== null && row.plazo_dias !== undefined
+            ? Number(row.plazo_dias)
+            : 0,
+      estado_cobro: row.estado_cobro ?? 'PENDIENTE',
+      monto_cobrado_bs:
+        row.monto_cobrado_bs !== null && row.monto_cobrado_bs !== undefined
+          ? Number(row.monto_cobrado_bs)
+          : null,
+      observacion_entrega: row.observacion_entrega ?? null,
+      fecha_entrega: row.fecha_entrega ?? null,
       es_pedido_cortesia_pura: Boolean(row.es_pedido_cortesia_pura),
       observaciones: row.observaciones,
       fecha_preventa: row.fecha_preventa,
@@ -283,6 +325,13 @@ async function AdminHistorialContent() {
             nombre_completo: despachadorRel.nombre_completo,
           }
         : null,
+      repartidor:
+        row.id_repartidor && row.id_repartidor > 0
+          ? {
+              id_usuario: row.id_repartidor,
+              nombre_completo: repartidorNombre ?? 'Repartidor',
+            }
+          : null,
       detalle_pedidos: detalles,
       anulacion: anulacionRel
         ? {

@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { AlertTriangle, ArrowLeft, Printer } from 'lucide-react';
 import { EstacionPesajeClient } from '@/components/despacho/EstacionPesajeClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 import {
   buildPerfilDespachadorResumen,
   mapPedidoDespachoRow,
@@ -20,13 +20,7 @@ interface DespachoPedidoPageProps {
 }
 
 async function EstacionPesajeContent({ idParam }: { idParam: string }) {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'DESPACHADOR' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    redirect('/login');
-  }
+  const usuario = await requireRolesUsuario(['DESPACHADOR', 'ADMINISTRADOR']);
 
   const pedidoId = Number(idParam);
   if (!Number.isInteger(pedidoId) || pedidoId <= 0) {

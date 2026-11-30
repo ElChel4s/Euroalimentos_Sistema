@@ -12,6 +12,7 @@ const PROTECTED_ROUTES = [
   '/vendedor',
   '/despacho',
   '/produccion',
+  '/repartidor',
   '/admin',
 ] as const;
 
@@ -19,6 +20,7 @@ const VALID_ROLES = new Set<RolUsuarioEnum>([
   'VENDEDOR',
   'DESPACHADOR',
   'PRODUCCION',
+  'REPARTIDOR',
   'ADMINISTRADOR',
 ]);
 
@@ -56,8 +58,13 @@ function redirectWithSessionCookies(
 export async function updateSession(request: NextRequest) {
   const { supabaseUrl, supabaseKey } = getSupabaseEnv();
 
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-pathname', request.nextUrl.pathname);
+
   let supabaseResponse = NextResponse.next({
-    request,
+    request: {
+      headers: requestHeaders,
+    },
   });
 
   const supabase = createServerClient(supabaseUrl, supabaseKey, {
@@ -70,7 +77,9 @@ export async function updateSession(request: NextRequest) {
           request.cookies.set(name, value)
         );
         supabaseResponse = NextResponse.next({
-          request,
+          request: {
+            headers: requestHeaders,
+          },
         });
         cookiesToSet.forEach(({ name, value, options }) =>
           supabaseResponse.cookies.set(name, value, options)
@@ -84,12 +93,9 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  // Lectura ligera de sesión desde cookies JWT (refresca solo si el token expiró)
-  // sin ejecutar consultas adicionales a PostgreSQL en cada navegación de pestaña.
   const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  const user = session?.user ?? null;
+    data: { user },
+  } = await supabase.auth.getUser();
 
   const { pathname } = request.nextUrl;
   const isProtectedRoute = PROTECTED_ROUTES.some(
@@ -111,41 +117,64 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
-  let rol = extractRolFromMetadata(user.app_metadata, user.user_metadata);
+  // Fuente de verdad del rol: `public.usuarios` (no confiar ciegamente en user_metadata cacheado)
+  let rol: RolUsuarioEnum | null = null;
+  let cuentaInactiva = false;
 
-  if (!rol && process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    try {
-      const adminClient = createSupabaseAdminClient();
-      const { data: userRow } = await adminClient
-        .from('usuarios')
-        .select('rol, activo')
-        .eq('auth_id', user.id)
-        .maybeSingle<{ rol: RolUsuarioEnum; activo: boolean }>();
+  try {
+    const dbClient = process.env.SUPABASE_SERVICE_ROLE_KEY
+      ? createSupabaseAdminClient()
+      : supabase;
 
-      if (userRow?.activo && VALID_ROLES.has(userRow.rol)) {
+    const { data: userRow } = await dbClient
+      .from('usuarios')
+      .select('rol, activo')
+      .eq('auth_id', user.id)
+      .maybeSingle<{ rol: RolUsuarioEnum; activo: boolean }>();
+
+    if (userRow) {
+      if (!userRow.activo) {
+        cuentaInactiva = true;
+      } else if (VALID_ROLES.has(userRow.rol)) {
         rol = userRow.rol;
-      } else if (user.email) {
-        const usernameFromEmail = user.email.split('@')[0]?.trim().toLowerCase();
-        if (usernameFromEmail) {
-          const { data: byUsername } = await adminClient
-            .from('usuarios')
-            .select('rol, activo')
-            .ilike('username', usernameFromEmail)
-            .maybeSingle<{ rol: RolUsuarioEnum; activo: boolean }>();
-          if (byUsername?.activo && VALID_ROLES.has(byUsername.rol)) {
+      }
+    } else if (user.email) {
+      const usernameFromEmail = user.email.split('@')[0]?.trim().toLowerCase();
+      if (usernameFromEmail) {
+        const { data: byUsername } = await dbClient
+          .from('usuarios')
+          .select('rol, activo')
+          .ilike('username', usernameFromEmail)
+          .maybeSingle<{ rol: RolUsuarioEnum; activo: boolean }>();
+
+        if (byUsername) {
+          if (!byUsername.activo) {
+            cuentaInactiva = true;
+          } else if (VALID_ROLES.has(byUsername.rol)) {
             rol = byUsername.rol;
           }
         }
       }
-    } catch {
-      // Si el runtime no tiene acceso administrativo, delega la validación al layout servidor
     }
+  } catch {
+    // Si la lectura directa falla, se evalúa el metadata firmado del usuario
+  }
+
+  if (!rol && !cuentaInactiva) {
+    rol = extractRolFromMetadata(user.app_metadata, user.user_metadata);
+  }
+
+  if (cuentaInactiva) {
+    if (pathname !== '/login') {
+      return redirectWithSessionCookies(request, '/login', supabaseResponse);
+    }
+    return supabaseResponse;
   }
 
   if (rol) {
     const homeRoute = getRoleHomeRoute(rol);
 
-    if (pathname === '/') {
+    if (pathname === '/' || pathname === '/login') {
       return redirectWithSessionCookies(request, homeRoute, supabaseResponse);
     }
 

@@ -1,5 +1,4 @@
 import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
 import {
   obtenerBitacoraMovimientosKardexAction,
@@ -7,7 +6,7 @@ import {
 } from '@/actions/admin.actions';
 import { KardexAuditoriaClient } from '@/components/admin/KardexAuditoriaClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
-import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import { requireRolesUsuario } from '@/lib/auth/session';
 
 const TIMEZONE_BOLIVIA = 'America/La_Paz';
 
@@ -21,10 +20,7 @@ function obtenerFechaHoyBoliviaIso(): string {
 }
 
 async function KardexAuditoriaContent() {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
-    redirect('/login');
-  }
+  await requireRolesUsuario(['ADMINISTRADOR']);
 
   const [semanalRes, kardexRes] = await Promise.all([
     obtenerReporteSemanalInventarioAction(),

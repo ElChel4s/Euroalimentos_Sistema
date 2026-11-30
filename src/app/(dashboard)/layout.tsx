@@ -1,7 +1,9 @@
 import { Suspense } from 'react';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
 import { DashboardShell } from '@/components/ui/DashboardShell';
+import { getRoleHomeRoute, isRouteAllowedForRole } from '@/lib/utils/roles';
 
 async function DashboardAuthBoundary({
   children,
@@ -12,6 +14,12 @@ async function DashboardAuthBoundary({
 
   if (!usuario) {
     redirect('/login');
+  }
+
+  const headerStore = await headers();
+  const pathname = headerStore.get('x-pathname');
+  if (pathname && !isRouteAllowedForRole(usuario.rol, pathname)) {
+    redirect(getRoleHomeRoute(usuario.rol));
   }
 
   return <DashboardShell usuario={usuario}>{children}</DashboardShell>;
@@ -34,4 +42,3 @@ export default function DashboardLayout({
     </Suspense>
   );
 }
-

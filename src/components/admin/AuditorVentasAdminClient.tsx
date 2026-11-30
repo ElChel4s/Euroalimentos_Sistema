@@ -22,11 +22,14 @@ import {
   MoreVertical,
   Package,
   Printer,
+  QrCode,
   RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
+  Truck,
   User,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -34,8 +37,10 @@ import {
   editarPedidoAdminAction,
 } from '@/actions/admin.actions';
 import type {
+  EstadoCobro,
   EstadoPedidoEnum,
   FormatoProductoEnum,
+  ModalidadVenta,
   TipoVenta,
 } from '@/types/database.types';
 
@@ -75,6 +80,15 @@ export interface PedidoAuditoriaAdmin {
   estado: EstadoPedidoEnum;
   tipo_venta?: TipoVenta;
   plazo_dias?: number;
+  registrado_por_nombre?: string | null;
+  observacion_preventa?: string | null;
+  id_repartidor?: number | null;
+  modalidad_venta?: ModalidadVenta | null;
+  plazo_credito_dias?: number | null;
+  estado_cobro?: EstadoCobro | null;
+  monto_cobrado_bs?: number | null;
+  observacion_entrega?: string | null;
+  fecha_entrega?: string | null;
   es_pedido_cortesia_pura: boolean;
   observaciones: string | null;
   fecha_preventa: string;
@@ -93,6 +107,10 @@ export interface PedidoAuditoriaAdmin {
     nombre_completo: string;
   };
   despachador: {
+    id_usuario: number;
+    nombre_completo: string;
+  } | null;
+  repartidor?: {
     id_usuario: number;
     nombre_completo: string;
   } | null;
@@ -196,6 +214,102 @@ function formatPedidoCode(idPedido: number): string {
   return `PED-${String(idPedido).padStart(3, '0')}`;
 }
 
+function resolverModalidadPedido(pedido: PedidoAuditoriaAdmin): {
+  modalidad: ModalidadVenta;
+  plazoDias: number;
+} {
+  const modalidad: ModalidadVenta =
+    pedido.modalidad_venta ??
+    (pedido.tipo_venta === 'CREDITO' ? 'CREDITO' : 'CONTADO');
+  const plazoDias = Number(
+    pedido.plazo_credito_dias ?? pedido.plazo_dias ?? 0
+  );
+  return { modalidad, plazoDias };
+}
+
+function renderBadgeModalidad(
+  pedido: PedidoAuditoriaAdmin,
+  size: 'sm' | 'md' = 'sm'
+) {
+  const { modalidad, plazoDias } = resolverModalidadPedido(pedido);
+  const padClass =
+    size === 'md'
+      ? 'rounded-lg px-2.5 py-0.5 text-xs'
+      : 'rounded px-1.5 py-0.5 text-[10px]';
+  const iconClass = size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3';
+
+  if (modalidad === 'CREDITO') {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 border border-amber-300 bg-amber-100 font-mono font-extrabold text-amber-950 ${padClass}`}
+      >
+        <CreditCard className={iconClass} />
+        CRÉDITO{plazoDias > 0 ? ` • ${plazoDias} ${size === 'md' ? 'días' : 'd'}` : ''}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 border border-emerald-300 bg-emerald-100 font-mono font-extrabold text-emerald-950 ${padClass}`}
+    >
+      <Banknote className={iconClass} />
+      CONTADO
+    </span>
+  );
+}
+
+const ESTADO_COBRO_CONFIG: Record<
+  EstadoCobro,
+  { label: string; badgeClass: string; icon: 'pendiente' | 'efectivo' | 'qr' | 'por_cobrar' }
+> = {
+  PENDIENTE: {
+    label: 'Pendiente',
+    badgeClass: 'border-slate-300 bg-slate-100 text-slate-700',
+    icon: 'pendiente',
+  },
+  EFECTIVO: {
+    label: 'Efectivo',
+    badgeClass: 'border-emerald-300 bg-emerald-100 text-emerald-900',
+    icon: 'efectivo',
+  },
+  QR: {
+    label: 'QR',
+    badgeClass: 'border-sky-300 bg-sky-100 text-sky-900',
+    icon: 'qr',
+  },
+  POR_COBRAR: {
+    label: 'Por Cobrar',
+    badgeClass: 'border-amber-300 bg-amber-100 text-amber-950',
+    icon: 'por_cobrar',
+  },
+};
+
+function renderBadgeEstadoCobro(
+  estadoCobro?: EstadoCobro | null,
+  size: 'sm' | 'md' = 'sm'
+) {
+  const key: EstadoCobro = estadoCobro ?? 'PENDIENTE';
+  const cfg = ESTADO_COBRO_CONFIG[key] ?? ESTADO_COBRO_CONFIG.PENDIENTE;
+  const padClass =
+    size === 'md'
+      ? 'rounded-lg px-2.5 py-0.5 text-xs'
+      : 'rounded px-1.5 py-0.5 text-[10px]';
+  const iconClass = size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3';
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 border font-mono font-extrabold uppercase ${cfg.badgeClass} ${padClass}`}
+    >
+      {cfg.icon === 'efectivo' && <Banknote className={iconClass} />}
+      {cfg.icon === 'qr' && <QrCode className={iconClass} />}
+      {cfg.icon === 'por_cobrar' && <Wallet className={iconClass} />}
+      {cfg.icon === 'pendiente' && <Clock className={iconClass} />}
+      {cfg.label}
+    </span>
+  );
+}
+
 interface ResumenPedido {
   kgEstimados: number;
   kgRealesTotales: number;
@@ -270,6 +384,7 @@ export function AuditorVentasAdminClient({
   const [filtroZona, setFiltroZona] = useState<string>('TODAS');
   const [filtroProducto, setFiltroProducto] = useState<string>('TODOS');
   const [filtroPago, setFiltroPago] = useState<'TODOS' | TipoVenta>('TODOS');
+  const [filtroCobro, setFiltroCobro] = useState<'TODOS' | EstadoCobro>('TODOS');
   const [filtroEstado, setFiltroEstado] = useState<'TODOS' | EstadoPedidoEnum>(
     'TODOS'
   );
@@ -396,9 +511,13 @@ export function AuditorVentasAdminClient({
         }
       }
 
-      const tipoPagoPedido: TipoVenta =
-        p.tipo_venta === 'CREDITO' ? 'CREDITO' : 'CONTADO';
-      if (filtroPago !== 'TODOS' && tipoPagoPedido !== filtroPago) {
+      const { modalidad } = resolverModalidadPedido(p);
+      if (filtroPago !== 'TODOS' && modalidad !== filtroPago) {
+        return false;
+      }
+
+      const cobroPedido: EstadoCobro = p.estado_cobro ?? 'PENDIENTE';
+      if (filtroCobro !== 'TODOS' && cobroPedido !== filtroCobro) {
         return false;
       }
 
@@ -435,6 +554,7 @@ export function AuditorVentasAdminClient({
     pedidosInternos,
     busqueda,
     filtroPago,
+    filtroCobro,
     fechaDesde,
     fechaHasta,
     filtroVendedor,
@@ -1093,39 +1213,72 @@ export function AuditorVentasAdminClient({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 font-mono text-[11px] font-bold uppercase text-slate-500">
-                Pago:
-              </span>
-              {(
-                [
-                  { id: 'TODOS', label: 'Todos' },
-                  { id: 'CONTADO', label: 'CONTADO' },
-                  { id: 'CREDITO', label: 'CRÉDITO' },
-                ] as const
-              ).map((pagoOpt) => (
-                <button
-                  key={pagoOpt.id}
-                  type="button"
-                  onClick={() => {
-                    setFiltroPago(pagoOpt.id);
-                    setPaginaActual(1);
-                  }}
-                  className={`touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all ${
-                    filtroPago === pagoOpt.id
-                      ? 'border-[#C8102E] bg-[#C8102E] text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {pagoOpt.id === 'CONTADO' && (
-                    <Banknote className="h-3.5 w-3.5" />
-                  )}
-                  {pagoOpt.id === 'CREDITO' && (
-                    <CreditCard className="h-3.5 w-3.5" />
-                  )}
-                  <span>{pagoOpt.label}</span>
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 font-mono text-[11px] font-bold uppercase text-slate-500">
+                  Modalidad:
+                </span>
+                {(
+                  [
+                    { id: 'TODOS', label: 'Todos' },
+                    { id: 'CONTADO', label: 'CONTADO' },
+                    { id: 'CREDITO', label: 'CRÉDITO' },
+                  ] as const
+                ).map((pagoOpt) => (
+                  <button
+                    key={pagoOpt.id}
+                    type="button"
+                    onClick={() => {
+                      setFiltroPago(pagoOpt.id);
+                      setPaginaActual(1);
+                    }}
+                    className={`touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all ${
+                      filtroPago === pagoOpt.id
+                        ? 'border-[#C8102E] bg-[#C8102E] text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {pagoOpt.id === 'CONTADO' && (
+                      <Banknote className="h-3.5 w-3.5" />
+                    )}
+                    {pagoOpt.id === 'CREDITO' && (
+                      <CreditCard className="h-3.5 w-3.5" />
+                    )}
+                    <span>{pagoOpt.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 font-mono text-[11px] font-bold uppercase text-slate-500">
+                  Cobro:
+                </span>
+                {(
+                  [
+                    { id: 'TODOS', label: 'Todos' },
+                    { id: 'PENDIENTE', label: 'Pendiente' },
+                    { id: 'EFECTIVO', label: 'Efectivo' },
+                    { id: 'QR', label: 'QR' },
+                    { id: 'POR_COBRAR', label: 'Por Cobrar' },
+                  ] as const
+                ).map((cobroOpt) => (
+                  <button
+                    key={cobroOpt.id}
+                    type="button"
+                    onClick={() => {
+                      setFiltroCobro(cobroOpt.id);
+                      setPaginaActual(1);
+                    }}
+                    className={`touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all ${
+                      filtroCobro === cobroOpt.id
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>{cobroOpt.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-1 xl:pb-0">
@@ -1307,14 +1460,14 @@ export function AuditorVentasAdminClient({
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b-4 border-[#FFCD00] bg-slate-900 font-mono text-[11px] uppercase tracking-wider text-white">
-                    <th className="px-3.5 py-3">Nota / Pedido</th>
+                    <th className="px-3.5 py-3">Nota / Pago</th>
                     <th className="px-3 py-3">Estado</th>
                     <th className="px-3.5 py-3">Cliente y Zona</th>
-                    <th className="px-3 py-3">Vendedor / Despachador</th>
+                    <th className="px-3 py-3">Equipo / Entrega</th>
                     <th className="px-3.5 py-3">
                       Comparativa Peso (Est. vs Real)
                     </th>
-                    <th className="px-3.5 py-3 text-right">Total (Bs.)</th>
+                    <th className="px-3.5 py-3 text-right">Total / Cobrado</th>
                     <th className="w-16 px-3.5 py-3 text-right">Opciones</th>
                   </tr>
                 </thead>
@@ -1371,18 +1524,9 @@ export function AuditorVentasAdminClient({
                                 </span>
                               )}
                           </div>
-                          <div className="mt-1">
-                            {pedido.tipo_venta === 'CREDITO' ? (
-                              <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-amber-950">
-                                <CreditCard className="h-3 w-3" />
-                                CRÉDITO • {pedido.plazo_dias ?? 0}d
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-emerald-950">
-                                <Banknote className="h-3 w-3" />
-                                CONTADO
-                              </span>
-                            )}
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            {renderBadgeModalidad(pedido, 'sm')}
+                            {renderBadgeEstadoCobro(pedido.estado_cobro, 'sm')}
                           </div>
                           <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
                             {formatFechaCortaBolivia(
@@ -1463,7 +1607,7 @@ export function AuditorVentasAdminClient({
                           </div>
                         </td>
 
-                        <td className="space-y-1 px-3 py-3 align-top text-xs">
+                        <td className="max-w-[230px] space-y-1 px-3 py-3 align-top text-xs">
                           <div className="text-slate-700">
                             <span className="mr-1 font-mono text-[11px] uppercase text-slate-400">
                               Vend:
@@ -1471,6 +1615,11 @@ export function AuditorVentasAdminClient({
                             <span className="font-semibold">
                               {pedido.vendedor.nombre_completo}
                             </span>
+                            {pedido.registrado_por_nombre && (
+                              <span className="mt-0.5 block font-mono text-[10px] font-bold text-slate-600">
+                                Reg: {pedido.registrado_por_nombre}
+                              </span>
+                            )}
                           </div>
                           <div className="text-slate-700">
                             <span className="mr-1 font-mono text-[11px] uppercase text-slate-400">
@@ -1486,6 +1635,24 @@ export function AuditorVentasAdminClient({
                               </span>
                             )}
                           </div>
+                          {pedido.repartidor && (
+                            <div className="text-slate-700">
+                              <span className="mr-1 font-mono text-[11px] uppercase text-slate-400">
+                                Rep:
+                              </span>
+                              <span className="font-semibold">
+                                {pedido.repartidor.nombre_completo}
+                              </span>
+                            </div>
+                          )}
+                          {pedido.observacion_entrega && (
+                            <div className="mt-1 rounded border border-amber-200 bg-amber-50/70 px-1.5 py-1 text-[11px] leading-snug text-amber-950">
+                              <strong className="font-mono text-[10px] uppercase">
+                                Obs. entrega:
+                              </strong>{' '}
+                              {pedido.observacion_entrega}
+                            </div>
+                          )}
                         </td>
 
                         <td className="px-3.5 py-3 align-top font-mono text-xs tabular-nums">
@@ -1536,6 +1703,33 @@ export function AuditorVentasAdminClient({
                           >
                             {formatBs(resumen.totalBs)}
                           </div>
+                          {!esAnulado &&
+                            pedido.monto_cobrado_bs !== null &&
+                            pedido.monto_cobrado_bs !== undefined && (() => {
+                              const diferenciaCobro = Number(
+                                (pedido.monto_cobrado_bs - resumen.totalBs).toFixed(2)
+                              );
+                              const hayDiferencia = Math.abs(diferenciaCobro) >= 0.01;
+                              return (
+                                <div className="mt-1 space-y-0.5">
+                                  <div
+                                    className={`text-xs font-bold ${
+                                      hayDiferencia
+                                        ? 'text-amber-800'
+                                        : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    Cobrado: {formatBs(pedido.monto_cobrado_bs)}
+                                  </div>
+                                  {hayDiferencia && (
+                                    <span className="inline-flex items-center rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-950">
+                                      Dif: {diferenciaCobro > 0 ? '+' : ''}
+                                      {formatBs(diferenciaCobro)}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           {esAnulado && (
                             <span className="text-[10px] font-bold uppercase text-[#C8102E]">
                               Anulado
@@ -1599,15 +1793,8 @@ export function AuditorVentasAdminClient({
                                 SAC N° {pedido.nro_documento_sac}
                               </span>
                             )}
-                          {pedido.tipo_venta === 'CREDITO' ? (
-                            <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-amber-950">
-                              CRÉDITO • {pedido.plazo_dias ?? 0}d
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-emerald-950">
-                              CONTADO
-                            </span>
-                          )}
+                          {renderBadgeModalidad(pedido, 'sm')}
+                          {renderBadgeEstadoCobro(pedido.estado_cobro, 'sm')}
                         </div>
                         <p className="mt-0.5 font-mono text-xs tabular-nums text-slate-500">
                           {formatFechaCortaBolivia(
@@ -1639,6 +1826,9 @@ export function AuditorVentasAdminClient({
                         <span>
                           <strong>Vend:</strong>{' '}
                           {pedido.vendedor.nombre_completo}
+                          {pedido.registrado_por_nombre
+                            ? ` (Reg: ${pedido.registrado_por_nombre})`
+                            : ''}
                         </span>
                         <span>
                           <strong>Desp:</strong>{' '}
@@ -1646,7 +1836,19 @@ export function AuditorVentasAdminClient({
                             ? pedido.despachador.nombre_completo
                             : 'Pendiente'}
                         </span>
+                        {pedido.repartidor && (
+                          <span>
+                            <strong>Rep:</strong>{' '}
+                            {pedido.repartidor.nombre_completo}
+                          </span>
+                        )}
                       </div>
+                      {pedido.observacion_entrega && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-2 py-1 text-[11px] text-amber-950">
+                          <strong>Obs. entrega:</strong>{' '}
+                          {pedido.observacion_entrega}
+                        </div>
+                      )}
                       <div className="space-y-1 border-t border-slate-200/70 pt-1.5">
                         {pedido.detalle_pedidos.map((det) => {
                           const esCort = Boolean(
@@ -1722,6 +1924,33 @@ export function AuditorVentasAdminClient({
                         >
                           {formatBs(resumen.totalBs)}
                         </div>
+                        {!esAnulado &&
+                          pedido.monto_cobrado_bs !== null &&
+                          pedido.monto_cobrado_bs !== undefined && (() => {
+                            const diferenciaCobro = Number(
+                              (pedido.monto_cobrado_bs - resumen.totalBs).toFixed(2)
+                            );
+                            const hayDiferencia = Math.abs(diferenciaCobro) >= 0.01;
+                            return (
+                              <div className="mt-0.5 space-y-0.5">
+                                <div
+                                  className={`text-xs font-bold ${
+                                    hayDiferencia
+                                      ? 'text-amber-800'
+                                      : 'text-emerald-700'
+                                  }`}
+                                >
+                                  Cobrado: {formatBs(pedido.monto_cobrado_bs)}
+                                </div>
+                                {hayDiferencia && (
+                                  <span className="inline-flex items-center rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-950">
+                                    Dif: {diferenciaCobro > 0 ? '+' : ''}
+                                    {formatBs(diferenciaCobro)}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         <span className="mt-0.5 inline-flex items-center gap-0.5 font-sans text-[11px] font-semibold text-[#C8102E]">
                           Tocar para auditar{' '}
                           <ArrowUpRight className="h-3 w-3" />
@@ -1830,17 +2059,8 @@ export function AuditorVentasAdminClient({
                     REGISTRO DE AUDITORÍA
                   </span>
                   {renderEstadoBadge(pedidoAuditar.estado)}
-                  {pedidoAuditar.tipo_venta === 'CREDITO' ? (
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-100 px-2.5 py-0.5 font-mono text-xs font-extrabold text-amber-950">
-                      <CreditCard className="h-3.5 w-3.5" />
-                      CRÉDITO • {pedidoAuditar.plazo_dias ?? 0} días
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 font-mono text-xs font-extrabold text-emerald-950">
-                      <Banknote className="h-3.5 w-3.5" />
-                      CONTADO
-                    </span>
-                  )}
+                  {renderBadgeModalidad(pedidoAuditar, 'md')}
+                  {renderBadgeEstadoCobro(pedidoAuditar.estado_cobro, 'md')}
                   {pedidoAuditar.nro_documento_sac !== null &&
                     pedidoAuditar.nro_documento_sac !== undefined && (
                       <span className="rounded-lg border border-slate-300 bg-white px-2.5 py-0.5 font-mono text-xs font-bold text-slate-800">
@@ -1963,18 +2183,101 @@ export function AuditorVentasAdminClient({
                     </span>
                     )
                   </div>
+                  {pedidoAuditar.registrado_por_nombre && (
+                    <div className="text-slate-700">
+                      <strong>Registrado por (Cuenta compartida):</strong>{' '}
+                      <span className="font-semibold text-slate-900">
+                        {pedidoAuditar.registrado_por_nombre}
+                      </span>
+                    </div>
+                  )}
                   <div className="text-slate-700">
                     <strong>Despacho:</strong>{' '}
                     {pedidoAuditar.despachador
                       ? `${pedidoAuditar.despachador.nombre_completo} (${formatFechaCortaBolivia(pedidoAuditar.fecha_despacho)})`
                       : 'Pendiente de pesaje en planta'}
                   </div>
+                  <div className="text-slate-700">
+                    <strong>Reparto / Cobro:</strong>{' '}
+                    {pedidoAuditar.repartidor
+                      ? `${pedidoAuditar.repartidor.nombre_completo}${pedidoAuditar.fecha_entrega ? ` (${formatFechaCortaBolivia(pedidoAuditar.fecha_entrega)})` : ''}`
+                      : 'Sin entrega registrada aún'}
+                  </div>
                 </div>
 
-                {pedidoAuditar.observaciones && (
+                <div className="grid grid-cols-1 gap-2 border-t border-slate-200 pt-2.5 sm:col-span-2 sm:grid-cols-3">
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-400">
+                      Total Nota Despacho
+                    </span>
+                    <strong className="font-mono text-sm font-extrabold tabular-nums text-slate-900">
+                      {formatBs(calcularResumenPedido(pedidoAuditar).totalBs)}
+                    </strong>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-400">
+                      Monto Cobrado Real
+                    </span>
+                    <strong className="font-mono text-sm font-extrabold tabular-nums text-slate-900">
+                      {pedidoAuditar.monto_cobrado_bs !== null &&
+                      pedidoAuditar.monto_cobrado_bs !== undefined
+                        ? formatBs(pedidoAuditar.monto_cobrado_bs)
+                        : 'Pendiente de rendición'}
+                    </strong>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-400">
+                      Diferencia / Ajuste
+                    </span>
+                    {(() => {
+                      const totalNota =
+                        calcularResumenPedido(pedidoAuditar).totalBs;
+                      if (
+                        pedidoAuditar.monto_cobrado_bs === null ||
+                        pedidoAuditar.monto_cobrado_bs === undefined
+                      ) {
+                        return (
+                          <span className="font-mono text-xs text-slate-500">
+                            —
+                          </span>
+                        );
+                      }
+                      const diff = Number(
+                        (pedidoAuditar.monto_cobrado_bs - totalNota).toFixed(2)
+                      );
+                      if (Math.abs(diff) < 0.01) {
+                        return (
+                          <strong className="font-mono text-sm font-bold text-emerald-700">
+                            Exacto (Bs. 0.00)
+                          </strong>
+                        );
+                      }
+                      return (
+                        <strong className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-2 py-0.5 font-mono text-xs font-extrabold text-amber-950">
+                          {diff > 0 ? '+' : ''}
+                          {formatBs(diff)}
+                        </strong>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                {(pedidoAuditar.observacion_preventa ||
+                  pedidoAuditar.observaciones) && (
                   <div className="border-t border-slate-200 pt-2 text-slate-700 sm:col-span-2">
-                    <strong>Observaciones:</strong>{' '}
-                    {pedidoAuditar.observaciones}
+                    <strong>Observaciones de Preventa:</strong>{' '}
+                    {pedidoAuditar.observacion_preventa ??
+                      pedidoAuditar.observaciones}
+                  </div>
+                )}
+
+                {pedidoAuditar.observacion_entrega && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-950 sm:col-span-2">
+                    <strong className="inline-flex items-center gap-1.5">
+                      <Truck className="h-3.5 w-3.5 text-amber-800" />
+                      Observaciones de Entrega (Repartidor):
+                    </strong>{' '}
+                    {pedidoAuditar.observacion_entrega}
                   </div>
                 )}
               </div>

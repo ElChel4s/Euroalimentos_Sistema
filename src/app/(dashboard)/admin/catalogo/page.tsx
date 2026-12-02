@@ -1,10 +1,10 @@
 import { Suspense } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import type {
-  ClienteSacAdminRow,
-  ProductoCatalogoAdminRow,
-  UsuarioSistemaAdminRow,
-  ZonaMercadoAdminRow,
+import {
+  listarUsuariosAdminAction,
+  type ClienteSacAdminRow,
+  type ProductoCatalogoAdminRow,
+  type ZonaMercadoAdminRow,
 } from '@/actions/admin.actions';
 import { CatalogoAdminClient } from '@/components/admin/CatalogoAdminClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
@@ -12,7 +12,6 @@ import { requireRolesUsuario } from '@/lib/auth/session';
 import { createClient } from '@/lib/supabase/server';
 import type {
   FormatoProductoEnum,
-  RolUsuarioEnum,
   TipoVenta,
   UnidadMedidaEnum,
 } from '@/types/database.types';
@@ -30,25 +29,6 @@ interface ProductoQueryRaw {
   stock_fisico_kilos: number;
   stock_disponible_kilos: number | null;
   activo: boolean;
-}
-
-interface PerfilRepartidorRaw {
-  placa_vehiculo: string | null;
-  zona_ruta_habitual: string | null;
-  puede_editar_monto_cobrado: boolean;
-}
-
-interface UsuarioQueryRaw {
-  id_usuario: number;
-  nombre_completo: string;
-  username: string;
-  telefono: string | null;
-  codigo_empleado_sac?: string | null;
-  es_cuenta_compartida?: boolean;
-  rol: RolUsuarioEnum;
-  activo: boolean;
-  requiere_cambio_clave?: boolean;
-  perfil_repartidor?: PerfilRepartidorRaw | PerfilRepartidorRaw[] | null;
 }
 
 interface ZonaQueryRaw {
@@ -81,58 +61,33 @@ async function AdminCatalogoContent() {
 
   const supabase = await createClient();
 
-  const [productosRes, usuariosResConFlag, zonasRes, clientesRes] =
-    await Promise.all([
-      supabase
-        .from('productos')
-        .select(
-          'id_producto, codigo_sku, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, costo_unitario_bs, stock_minimo_alerta, stock_fisico_kilos, stock_disponible_kilos, activo'
-        )
-        .order('id_producto', { ascending: true }),
-      supabase
-        .from('usuarios')
-        .select(
-          'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, es_cuenta_compartida, rol, activo, requiere_cambio_clave, perfil_repartidor ( placa_vehiculo, zona_ruta_habitual, puede_editar_monto_cobrado )'
-        )
-        .order('id_usuario', { ascending: true }),
-      supabase
-        .from('zonas_mercado')
-        .select('id_zona, nombre_zona, ciudad, activo')
-        .order('nombre_zona', { ascending: true }),
-      supabase
-        .from('clientes')
-        .select(
-          'id_cliente, codigo_cliente_sac, nombre_comercial, razon_social, nit_ci, telefono, direccion, id_zona, localidad, forma_pago_habitual, plazo_dias, limite_credito_bs, regla_cortesia_habitual, observaciones, activo'
-        )
-        .order('id_cliente', { ascending: false }),
-    ]);
-
-  let usuariosRowsRaw: UsuarioQueryRaw[] = [];
-  let usuariosError = usuariosResConFlag.error;
-  let migracionPendiente = false;
-
-  if (
-    usuariosError &&
-    (usuariosError.message ?? '').toLowerCase().includes('requiere_cambio_clave')
-  ) {
-    migracionPendiente = true;
-    const fallbackUsers = await supabase
-      .from('usuarios')
-      .select('id_usuario, nombre_completo, username, telefono, rol, activo')
-      .order('id_usuario', { ascending: true });
-    usuariosRowsRaw = (fallbackUsers.data ?? []) as UsuarioQueryRaw[];
-    usuariosError = fallbackUsers.error;
-  } else {
-    usuariosRowsRaw = (usuariosResConFlag.data ?? []) as UsuarioQueryRaw[];
-  }
+  const [productosRes, usuariosRes, zonasRes, clientesRes] = await Promise.all([
+    supabase
+      .from('productos')
+      .select(
+        'id_producto, codigo_sku, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, costo_unitario_bs, stock_minimo_alerta, stock_fisico_kilos, stock_disponible_kilos, activo'
+      )
+      .order('id_producto', { ascending: true }),
+    listarUsuariosAdminAction(),
+    supabase
+      .from('zonas_mercado')
+      .select('id_zona, nombre_zona, ciudad, activo')
+      .order('nombre_zona', { ascending: true }),
+    supabase
+      .from('clientes')
+      .select(
+        'id_cliente, codigo_cliente_sac, nombre_comercial, razon_social, nit_ci, telefono, direccion, id_zona, localidad, forma_pago_habitual, plazo_dias, limite_credito_bs, regla_cortesia_habitual, observaciones, activo'
+      )
+      .order('id_cliente', { ascending: false }),
+  ]);
 
   const primerError =
     productosRes.error?.message ??
-    usuariosError?.message ??
+    (!usuariosRes.ok ? usuariosRes.error : undefined) ??
     zonasRes.error?.message ??
     clientesRes.error?.message;
 
-  if (primerError) {
+  if (primerError || !usuariosRes.ok) {
     return (
       <div
         role="alert"
@@ -142,7 +97,9 @@ async function AdminCatalogoContent() {
         <h1 className="mt-2 text-lg font-black text-slate-900">
           Error al cargar Gestión Maestra
         </h1>
-        <p className="mt-1 text-sm text-slate-600">{primerError}</p>
+        <p className="mt-1 text-sm text-slate-600">
+          {primerError || 'No se pudieron cargar los usuarios del sistema.'}
+        </p>
       </div>
     );
   }
@@ -163,33 +120,6 @@ async function AdminCatalogoContent() {
     stock_disponible_kilos: Number(p.stock_disponible_kilos ?? 0),
     activo: Boolean(p.activo),
   }));
-
-  const usuarios: UsuarioSistemaAdminRow[] = usuariosRowsRaw.map((u) => {
-    const repRaw = Array.isArray(u.perfil_repartidor)
-      ? (u.perfil_repartidor[0] ?? null)
-      : (u.perfil_repartidor ?? null);
-
-    return {
-      id_usuario: u.id_usuario,
-      nombre_completo: u.nombre_completo,
-      username: u.username,
-      telefono: u.telefono ?? '',
-      codigo_empleado_sac: u.codigo_empleado_sac ?? null,
-      es_cuenta_compartida: Boolean(u.es_cuenta_compartida),
-      rol: u.rol,
-      activo: Boolean(u.activo),
-      requiere_cambio_clave: Boolean(u.requiere_cambio_clave),
-      perfil_repartidor: repRaw
-        ? {
-            placa_vehiculo: repRaw.placa_vehiculo ?? null,
-            zona_ruta_habitual: repRaw.zona_ruta_habitual ?? null,
-            puede_editar_monto_cobrado: Boolean(
-              repRaw.puede_editar_monto_cobrado ?? true
-            ),
-          }
-        : null,
-    };
-  });
 
   const zonas: ZonaMercadoAdminRow[] = (
     (zonasRes.data ?? []) as ZonaQueryRaw[]
@@ -224,11 +154,11 @@ async function AdminCatalogoContent() {
   return (
     <CatalogoAdminClient
       productosIniciales={productos}
-      usuariosIniciales={usuarios}
+      usuariosIniciales={usuariosRes.usuarios}
       zonasIniciales={zonas}
       clientesIniciales={clientes}
       usuarioActualId={usuario.id_usuario}
-      migracionPendiente={migracionPendiente}
+      migracionPendiente={usuariosRes.migracionPendiente}
     />
   );
 }

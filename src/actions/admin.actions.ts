@@ -2,7 +2,10 @@
 
 import { revalidatePath } from 'next/cache';
 import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
-import { createAdminClient } from '@/lib/supabase/admin';
+import {
+  createAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoPedidoEnum,
@@ -677,6 +680,120 @@ export interface UsuarioSistemaAdminRow {
   } | null;
 }
 
+export type ListarUsuariosAdminResult =
+  | { ok: true; usuarios: UsuarioSistemaAdminRow[]; migracionPendiente: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Lista todos los usuarios del sistema y sus metadatos de repartidor usando
+ * el cliente administrativo (`SUPABASE_SERVICE_ROLE_KEY`) en servidor para evitar
+ * bloqueos o recursión en políticas RLS de `public.usuarios`.
+ */
+export async function listarUsuariosAdminAction(): Promise<ListarUsuariosAdminResult> {
+  const actor = await getUsuarioConPerfilActivo();
+  if (!actor || actor.rol !== 'ADMINISTRADOR') {
+    return {
+      ok: false,
+      error: 'Solo un ADMINISTRADOR puede listar los usuarios del sistema.',
+    };
+  }
+
+  const dbClient = hasSupabaseAdminEnv()
+    ? createAdminClient()
+    : await createClient();
+
+  interface UsuarioAdminRaw {
+    id_usuario: number;
+    nombre_completo: string;
+    username: string;
+    telefono: string | null;
+    codigo_empleado_sac?: string | null;
+    es_cuenta_compartida?: boolean | null;
+    rol: RolUsuarioEnum;
+    activo: boolean;
+    requiere_cambio_clave?: boolean | null;
+  }
+
+  let migracionPendiente = false;
+  let usuariosRaw: UsuarioAdminRaw[] = [];
+
+  const { data: usersData, error: usersErr } = await dbClient
+    .from('usuarios')
+    .select(
+      'id_usuario, nombre_completo, username, telefono, codigo_empleado_sac, es_cuenta_compartida, rol, activo, requiere_cambio_clave'
+    )
+    .order('id_usuario', { ascending: true });
+
+  if (
+    usersErr &&
+    (usersErr.message ?? '').toLowerCase().includes('requiere_cambio_clave')
+  ) {
+    migracionPendiente = true;
+    const fallbackUsers = await dbClient
+      .from('usuarios')
+      .select('id_usuario, nombre_completo, username, telefono, rol, activo')
+      .order('id_usuario', { ascending: true });
+
+    if (fallbackUsers.error) {
+      return { ok: false, error: fallbackUsers.error.message };
+    }
+    usuariosRaw = (fallbackUsers.data ?? []) as UsuarioAdminRaw[];
+  } else if (usersErr) {
+    return { ok: false, error: usersErr.message };
+  } else {
+    usuariosRaw = (usersData ?? []) as UsuarioAdminRaw[];
+  }
+
+  const repartidorMap = new Map<
+    number,
+    {
+      placa_vehiculo: string | null;
+      zona_ruta_habitual: string | null;
+      puede_editar_monto_cobrado: boolean;
+    }
+  >();
+
+  try {
+    const { data: repRows } = await dbClient
+      .from('perfil_repartidor')
+      .select(
+        'id_usuario, placa_vehiculo, zona_ruta_habitual, puede_editar_monto_cobrado'
+      );
+
+    for (const r of (repRows ?? []) as {
+      id_usuario: number;
+      placa_vehiculo: string | null;
+      zona_ruta_habitual: string | null;
+      puede_editar_monto_cobrado: boolean | null;
+    }[]) {
+      repartidorMap.set(Number(r.id_usuario), {
+        placa_vehiculo: r.placa_vehiculo ?? null,
+        zona_ruta_habitual: r.zona_ruta_habitual ?? null,
+        puede_editar_monto_cobrado: Boolean(
+          r.puede_editar_monto_cobrado ?? true
+        ),
+      });
+    }
+  } catch (err) {
+    console.warn('[LISTAR PERFIL REPARTIDOR WARN]:', err);
+  }
+
+  const usuarios: UsuarioSistemaAdminRow[] = usuariosRaw.map((u) => ({
+    id_usuario: Number(u.id_usuario),
+    nombre_completo: u.nombre_completo,
+    username: u.username,
+    telefono: u.telefono ?? '',
+    codigo_empleado_sac: u.codigo_empleado_sac ?? null,
+    es_cuenta_compartida: Boolean(u.es_cuenta_compartida),
+    rol: u.rol,
+    activo: Boolean(u.activo),
+    requiere_cambio_clave: Boolean(u.requiere_cambio_clave),
+    perfil_repartidor: repartidorMap.get(Number(u.id_usuario)) ?? null,
+  }));
+
+  return { ok: true, usuarios, migracionPendiente };
+}
+
 async function asegurarPerfilCtiUsuario(
   supabaseClient: Awaited<ReturnType<typeof createClient>> | ReturnType<typeof createAdminClient>,
   idUsuario: number,
@@ -800,7 +917,7 @@ export async function guardarUsuarioAction(
   }
 
   // Si está disponible Service Role Key, usar Auth Admin API + CTI 1:1
-  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  if (hasSupabaseAdminEnv()) {
     const adminClient = createAdminClient();
     const email = `${usernameLimpio}@euroalimentos.com`;
 
@@ -1104,8 +1221,10 @@ export async function habilitarCambioClaveUsuarioAction(
     };
   }
 
-  const supabase = await createClient();
-  const { error } = await supabase
+  const dbClient = hasSupabaseAdminEnv()
+    ? createAdminClient()
+    : await createClient();
+  const { error } = await dbClient
     .from('usuarios')
     .update({ requiere_cambio_clave: Boolean(habilitar) })
     .eq('id_usuario', id_usuario);
@@ -1145,8 +1264,10 @@ export async function toggleUsuarioActivoAction(
     };
   }
 
-  const supabase = await createClient();
-  const { error } = await supabase
+  const dbClient = hasSupabaseAdminEnv()
+    ? createAdminClient()
+    : await createClient();
+  const { error } = await dbClient
     .from('usuarios')
     .update({ activo: Boolean(activo) })
     .eq('id_usuario', id_usuario);

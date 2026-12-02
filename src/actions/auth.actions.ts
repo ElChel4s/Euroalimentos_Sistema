@@ -3,7 +3,10 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
-import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { getRoleHomeRoute } from '@/lib/utils/roles';
 import type { RolUsuarioEnum } from '@/types/database.types';
@@ -69,10 +72,9 @@ export async function loginAction(
   const authUserId = data.user.id;
   const usernameNormalizado = email.split('@')[0];
 
-  // Lectura administrativa en servidor (bypassea RLS en `public.usuarios` tras login)
-  const dbLookupClient = process.env.SUPABASE_SERVICE_ROLE_KEY
-    ? createSupabaseAdminClient()
-    : supabase;
+  // Lectura administrativa en servidor (`SUPABASE_SERVICE_ROLE_KEY`) para evitar bloqueos RLS
+  const useAdmin = hasSupabaseAdminEnv();
+  const dbLookupClient = useAdmin ? createSupabaseAdminClient() : supabase;
 
   const { data: usuarioByAuth, error: authLookupError } = await dbLookupClient
     .from('usuarios')
@@ -80,20 +82,17 @@ export async function loginAction(
     .eq('auth_id', authUserId)
     .maybeSingle<UsuarioAuthRow>();
 
+  let usuario = usuarioByAuth;
+
   if (authLookupError) {
     console.error('[AUTH DB ERROR - auth_id]:', authLookupError.message, {
       code: authLookupError.code,
       authUserId,
+      useAdmin,
     });
-    await supabase.auth.signOut();
-    return {
-      error: 'No se pudo verificar el perfil del usuario. Intente nuevamente.',
-    };
   }
 
-  let usuario = usuarioByAuth;
-
-  // Autovinculación / actualización de `auth_id` por `username` si no coincidía aún
+  // Autovinculación / búsqueda por `username` si no coincidía `auth_id` o falló lectura directa
   if (!usuario) {
     const { data: usuarioEncontrado, error: usernameError } =
       await dbLookupClient
@@ -106,24 +105,60 @@ export async function loginAction(
       console.error('[AUTH DB ERROR - username]:', usernameError.message, {
         code: usernameError.code,
         username: usernameNormalizado,
+        useAdmin,
       });
     }
 
     if (!usernameError && usuarioEncontrado) {
-      const { error: linkError } = await dbLookupClient
-        .from('usuarios')
-        .update({ auth_id: authUserId })
-        .eq('id_usuario', usuarioEncontrado.id_usuario);
+      if (usuarioEncontrado.auth_id !== authUserId) {
+        const { error: linkError } = await dbLookupClient
+          .from('usuarios')
+          .update({ auth_id: authUserId })
+          .eq('id_usuario', usuarioEncontrado.id_usuario);
 
-      if (linkError) {
-        console.error('[AUTH LINK ERROR]:', linkError.message, {
-          code: linkError.code,
-          id_usuario: usuarioEncontrado.id_usuario,
-        });
+        if (linkError) {
+          console.warn('[AUTH LINK WARN]:', linkError.message, {
+            code: linkError.code,
+            id_usuario: usuarioEncontrado.id_usuario,
+          });
+        }
       }
 
       usuario = { ...usuarioEncontrado, auth_id: authUserId };
     }
+  }
+
+  // Respaldo SECURITY DEFINER si no hay Service Role Key y RLS bloqueó `public.usuarios`
+  if (!usuario && !useAdmin) {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc(
+      'rpc_verificar_usuario_login',
+      { p_username: usernameNormalizado }
+    );
+
+    if (!rpcErr && rpcData) {
+      const parsed = rpcData as RpcVerificarUsuarioRaw;
+      if (parsed.encontrado && parsed.id_usuario && parsed.rol) {
+        usuario = {
+          id_usuario: Number(parsed.id_usuario),
+          auth_id: authUserId,
+          username: parsed.username ?? usernameNormalizado,
+          rol: parsed.rol,
+          activo: parsed.activo !== false,
+        };
+      }
+    } else if (authLookupError) {
+      await supabase.auth.signOut();
+      return {
+        error: 'No se pudo verificar el perfil del usuario. Intente nuevamente.',
+      };
+    }
+  }
+
+  if (!usuario && authLookupError) {
+    await supabase.auth.signOut();
+    return {
+      error: 'No se pudo verificar el perfil del usuario. Intente nuevamente.',
+    };
   }
 
   if (!usuario) {
@@ -143,16 +178,20 @@ export async function loginAction(
     return { error: 'Su cuenta está desactivada. Contacte a Gerencia.' };
   }
 
-  // Sincroniza rol e id_usuario en user_metadata para validación instantánea en proxy.ts
-  const metaRol = data.user.user_metadata?.rol;
-  const metaId = data.user.user_metadata?.id_usuario;
-  if (metaRol !== usuario.rol || metaId !== usuario.id_usuario) {
-    await supabase.auth.updateUser({
-      data: {
-        rol: usuario.rol,
-        id_usuario: usuario.id_usuario,
-      },
-    });
+  // Sincroniza rol e id_usuario en user_metadata (tolerante a fallos)
+  try {
+    const metaRol = data.user.user_metadata?.rol;
+    const metaId = data.user.user_metadata?.id_usuario;
+    if (metaRol !== usuario.rol || metaId !== usuario.id_usuario) {
+      await supabase.auth.updateUser({
+        data: {
+          rol: usuario.rol,
+          id_usuario: usuario.id_usuario,
+        },
+      });
+    }
+  } catch (metaErr) {
+    console.warn('[AUTH METADATA SYNC WARN]:', metaErr);
   }
 
   revalidatePath('/', 'layout');
@@ -294,8 +333,8 @@ export async function verificarUsuarioLoginAction(
     };
   }
 
-  // Si está configurada la Service Role Key, se puede consultar directamente
-  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  // Si está configurada la Service Role Key, se consulta directamente con privilegios admin
+  if (hasSupabaseAdminEnv()) {
     const adminClient = createSupabaseAdminClient();
     const { data, error } = await adminClient
       .from('usuarios')
@@ -442,7 +481,7 @@ export async function completarCambioClaveYLoginAction(
   let rolUsuario: RolUsuarioEnum | null = null;
   let idUsuario = 0;
 
-  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  if (hasSupabaseAdminEnv()) {
     const adminClient = createSupabaseAdminClient();
     const { data: userRow, error: lookupErr } = await adminClient
       .from('usuarios')

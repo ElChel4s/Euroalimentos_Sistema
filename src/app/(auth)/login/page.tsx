@@ -15,6 +15,10 @@ import {
 } from '@/components/forms/LoginBranding';
 import { LoginForm } from '@/components/forms/LoginForm';
 import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { getRoleHomeRoute } from '@/lib/utils/roles';
 
@@ -34,7 +38,10 @@ async function LoginSessionGate() {
   let initialError: string | null = null;
 
   if (user) {
-    const { data: usuarioInactivo } = await supabase
+    const dbClient = hasSupabaseAdminEnv()
+      ? createSupabaseAdminClient()
+      : supabase;
+    const { data: usuarioInactivo } = await dbClient
       .from('usuarios')
       .select('activo')
       .eq('auth_id', user.id)

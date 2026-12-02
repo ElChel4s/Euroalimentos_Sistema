@@ -1,6 +1,9 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
-import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import {
   getRoleHomeRoute,
   isRouteAllowedForRole,
@@ -122,7 +125,7 @@ export async function updateSession(request: NextRequest) {
   let cuentaInactiva = false;
 
   try {
-    const dbClient = process.env.SUPABASE_SERVICE_ROLE_KEY
+    const dbClient = hasSupabaseAdminEnv()
       ? createSupabaseAdminClient()
       : supabase;
 

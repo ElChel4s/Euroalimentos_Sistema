@@ -2372,3 +2372,193 @@ export async function obtenerBitacoraMovimientosKardexAction(
   return { ok: true, rows };
 }
 
+// ============================================================================
+// TARIFAS ESPECIALES POR CLIENTE (ADMINISTRACIÓN EXCLUSIVA)
+// ============================================================================
+
+export interface PrecioEspecialClienteRow {
+  id_precio_especial: number;
+  id_cliente: number;
+  id_producto: number;
+  precio_especial: number;
+  actualizado_en: string;
+}
+
+export async function obtenerPreciosEspecialesClienteAction(
+  idCliente: number
+): Promise<
+  | { ok: true; precios: PrecioEspecialClienteRow[] }
+  | { ok: false; error: string }
+> {
+  const usuario = await getUsuarioConPerfilActivo();
+  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
+    return {
+      ok: false,
+      error:
+        'Solo un usuario ADMINISTRADOR puede consultar las tarifas especiales.',
+    };
+  }
+
+  if (!Number.isInteger(idCliente) || idCliente <= 0) {
+    return { ok: false, error: 'Identificador de cliente inválido.' };
+  }
+
+  const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv() ? createAdminClient() : supabase;
+
+  const { data, error } = await dbClient
+    .from('precios_especiales_cliente')
+    .select(
+      'id_precio_especial, id_cliente, id_producto, precio_especial, actualizado_en'
+    )
+    .eq('id_cliente', idCliente);
+
+  if (error) {
+    const code = (error as { code?: string }).code;
+    if (
+      code === '42P01' ||
+      error.message.includes('precios_especiales_cliente')
+    ) {
+      return {
+        ok: false,
+        error:
+          'La tabla precios_especiales_cliente aún no existe en Supabase. Ejecute la migración SQL primero.',
+      };
+    }
+    return {
+      ok: false,
+      error: error.message || 'No se pudieron consultar las tarifas especiales.',
+    };
+  }
+
+  const precios: PrecioEspecialClienteRow[] = (
+    (data ?? []) as {
+      id_precio_especial: number;
+      id_cliente: number;
+      id_producto: number;
+      precio_especial: number;
+      actualizado_en: string;
+    }[]
+  ).map((row) => ({
+    id_precio_especial: Number(row.id_precio_especial),
+    id_cliente: Number(row.id_cliente),
+    id_producto: Number(row.id_producto),
+    precio_especial: Number(row.precio_especial),
+    actualizado_en: String(row.actualizado_en ?? ''),
+  }));
+
+  return { ok: true, precios };
+}
+
+export interface GuardarTarifaEspecialItemInput {
+  id_producto: number;
+  precio_especial: number | null;
+}
+
+export interface GuardarPreciosEspecialesClienteInput {
+  id_cliente: number;
+  tarifas: GuardarTarifaEspecialItemInput[];
+}
+
+export async function guardarPreciosEspecialesClienteAction(
+  input: GuardarPreciosEspecialesClienteInput
+): Promise<
+  | { ok: true; actualizados: number; eliminados: number }
+  | { ok: false; error: string }
+> {
+  const usuario = await getUsuarioConPerfilActivo();
+  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
+    return {
+      ok: false,
+      error:
+        'Solo un usuario ADMINISTRADOR puede modificar tarifas especiales.',
+    };
+  }
+
+  if (!Number.isInteger(input.id_cliente) || input.id_cliente <= 0) {
+    return { ok: false, error: 'Cliente inválido.' };
+  }
+
+  if (!Array.isArray(input.tarifas)) {
+    return { ok: false, error: 'Lista de tarifas inválida.' };
+  }
+
+  const paraUpsert: {
+    id_cliente: number;
+    id_producto: number;
+    precio_especial: number;
+    actualizado_por: number;
+    actualizado_en: string;
+  }[] = [];
+  const paraEliminarIds: number[] = [];
+  const ahoraIso = new Date().toISOString();
+
+  for (const t of input.tarifas) {
+    if (!Number.isInteger(t.id_producto) || t.id_producto <= 0) continue;
+    if (t.precio_especial === null) {
+      paraEliminarIds.push(t.id_producto);
+    } else if (
+      typeof t.precio_especial === 'number' &&
+      Number.isFinite(t.precio_especial) &&
+      t.precio_especial >= 0
+    ) {
+      paraUpsert.push({
+        id_cliente: input.id_cliente,
+        id_producto: t.id_producto,
+        precio_especial: Number(t.precio_especial.toFixed(2)),
+        actualizado_por: usuario.id_usuario,
+        actualizado_en: ahoraIso,
+      });
+    } else {
+      return {
+        ok: false,
+        error: 'Uno de los precios especiales ingresados no es válido.',
+      };
+    }
+  }
+
+  const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv() ? createAdminClient() : supabase;
+
+  if (paraUpsert.length > 0) {
+    const { error: upsertErr } = await dbClient
+      .from('precios_especiales_cliente')
+      .upsert(paraUpsert, {
+        onConflict: 'id_cliente,id_producto',
+      });
+
+    if (upsertErr) {
+      return {
+        ok: false,
+        error:
+          upsertErr.message || 'No se pudieron guardar las tarifas especiales.',
+      };
+    }
+  }
+
+  if (paraEliminarIds.length > 0) {
+    const { error: delErr } = await dbClient
+      .from('precios_especiales_cliente')
+      .delete()
+      .eq('id_cliente', input.id_cliente)
+      .in('id_producto', paraEliminarIds);
+
+    if (delErr) {
+      return {
+        ok: false,
+        error:
+          delErr.message || 'No se pudieron quitar algunas tarifas especiales.',
+      };
+    }
+  }
+
+  revalidatePath('/admin/catalogo');
+  revalidatePath('/vendedor/nueva-venta');
+
+  return {
+    ok: true,
+    actualizados: paraUpsert.length,
+    eliminados: paraEliminarIds.length,
+  };
+}
+

@@ -493,6 +493,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
       fecha_preventa: pedido.fecha_preventa,
       fecha_despacho: null,
       observaciones: pedido.observaciones,
+      registrado_por_nombre: pedido.registrado_por_nombre ?? null,
       cliente: {
         codigo_cliente_sac: pedido.cliente.codigo_cliente_sac,
         nombre_comercial: pedido.cliente.nombre_comercial,
@@ -781,7 +782,8 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-slate-900">
-                      {pedido.vendedor.nombre_completo}
+                      {pedido.registrado_por_nombre?.trim() ||
+                        pedido.vendedor.nombre_completo}
                     </p>
                     <p className="font-mono text-xs font-semibold text-slate-500">
                       {pedido.vendedor.codigo_vendedor}
@@ -1536,7 +1538,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                       TOTAL A COBRAR (BS.)
                     </span>
                     <span className="rounded bg-[#C8102E] px-2 py-0.5 font-mono text-[10px] font-bold text-white">
-                      NOTA DE VENTA
+                      NOTA DE ENTREGA
                     </span>
                   </div>
                   <div className="mt-2 flex items-baseline justify-between">
@@ -1762,7 +1764,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                     id="modal-confirmacion-despacho-titulo"
                     className="text-lg font-black text-slate-900"
                   >
-                    ¿Confirmar Pesaje y Emitir Nota de Venta?
+                    ¿Confirmar Pesaje y Emitir Nota de Entrega?
                   </h3>
                 </div>
               </div>

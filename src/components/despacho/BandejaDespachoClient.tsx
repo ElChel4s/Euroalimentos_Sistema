@@ -80,11 +80,11 @@ function calcularHoraYEspera(
   const hora = Number.isNaN(fecha.getTime())
     ? '--:--'
     : fecha.toLocaleTimeString('es-BO', {
-        timeZone: 'America/La_Paz',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-      });
+      timeZone: 'America/La_Paz',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
 
   if (ahoraMs === null || Number.isNaN(fecha.getTime())) {
     return { hora, espera: null, minutos: 0 };
@@ -118,8 +118,8 @@ function calcularMontoReferencialPedido(pedido: PedidoDespachoItem): number {
       acc +
       Number(
         d.subtotal_bs ??
-          Number(d.kilos_estimados ?? 0) *
-            Number(d.precio_unitario_congelado ?? 0)
+        Number(d.kilos_estimados ?? 0) *
+        Number(d.precio_unitario_congelado ?? 0)
       )
     );
   }, 0);
@@ -418,9 +418,8 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
             </div>
           ) : (
             <div
-              className={`mt-4 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid lg:grid-cols-4 ${
-                consolidadoExpandidoMobile ? 'grid' : 'hidden'
-              }`}
+              className={`mt-4 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid lg:grid-cols-4 ${consolidadoExpandidoMobile ? 'grid' : 'hidden'
+                }`}
             >
               {consolidadoProductos.map(
                 ({ producto, kilosComprometidos, cantidadPedidos }) => {
@@ -432,11 +431,10 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                   return (
                     <div
                       key={producto.id_producto}
-                      className={`rounded-xl border-2 p-3 ${
-                        tieneDeficit
-                          ? 'border-[#C8102E] bg-red-50/70'
-                          : 'border-slate-200 bg-slate-50/70'
-                      }`}
+                      className={`rounded-xl border-2 p-3 ${tieneDeficit
+                        ? 'border-[#C8102E] bg-red-50/70'
+                        : 'border-slate-200 bg-slate-50/70'
+                        }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="shrink-0 whitespace-nowrap rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">
@@ -461,9 +459,8 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                             Pendiente ({cantidadPedidos} ped)
                           </span>
                           <span
-                            className={`font-mono text-base font-black tabular-nums ${
-                              tieneDeficit ? 'text-[#C8102E]' : 'text-slate-950'
-                            }`}
+                            className={`font-mono text-base font-black tabular-nums ${tieneDeficit ? 'text-[#C8102E]' : 'text-slate-950'
+                              }`}
                           >
                             {formatKilos(kilosComprometidos)}
                           </span>
@@ -642,13 +639,12 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
             return (
               <article
                 key={pedido.id_pedido}
-                className={`overflow-hidden rounded-2xl border-2 transition-all ${
-                  estaNavegando
-                    ? 'border-[#C8102E] bg-white shadow-lg ring-4 ring-[#FFCD00]/45'
-                    : todoAlistado
-                      ? 'border-amber-400 bg-white shadow-md'
-                      : 'border-slate-200/95 bg-white shadow-sm'
-                }`}
+                className={`overflow-hidden rounded-2xl border-2 transition-all ${estaNavegando
+                  ? 'border-[#C8102E] bg-white shadow-lg ring-4 ring-[#FFCD00]/45'
+                  : todoAlistado
+                    ? 'border-amber-400 bg-white shadow-md'
+                    : 'border-slate-200/95 bg-white shadow-sm'
+                  }`}
               >
                 {/* Barra Superior de Identificación Rápida */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
@@ -658,11 +654,10 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                     </span>
 
                     <span
-                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-xs font-bold tabular-nums ${
-                        minutos >= 40
-                          ? 'bg-red-100 text-[#C8102E]'
-                          : 'bg-slate-200/80 text-slate-800'
-                      }`}
+                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-xs font-bold tabular-nums ${minutos >= 40
+                        ? 'bg-red-100 text-[#C8102E]'
+                        : 'bg-slate-200/80 text-slate-800'
+                        }`}
                     >
                       <Clock className="h-3.5 w-3.5" />
                       {hora}
@@ -674,11 +669,10 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                     </span>
 
                     <span
-                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 font-mono text-[11px] font-black uppercase ${
-                        pedido.tipo_venta === 'CREDITO'
-                          ? 'bg-sky-100 text-sky-900'
-                          : 'bg-slate-200 text-slate-800'
-                      }`}
+                      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 font-mono text-[11px] font-black uppercase ${pedido.tipo_venta === 'CREDITO'
+                        ? 'bg-sky-100 text-sky-900'
+                        : 'bg-slate-200 text-slate-800'
+                        }`}
                     >
                       {pedido.tipo_venta === 'CREDITO' ? (
                         <>
@@ -708,11 +702,10 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                   </div>
 
                   <span
-                    className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 font-mono text-xs font-black tabular-nums ${
-                      todoAlistado
-                        ? 'bg-[#FFCD00] text-slate-950'
-                        : 'bg-slate-200 text-slate-700'
-                    }`}
+                    className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 font-mono text-xs font-black tabular-nums ${todoAlistado
+                      ? 'bg-[#FFCD00] text-slate-950'
+                      : 'bg-slate-200 text-slate-700'
+                      }`}
                   >
                     ALISTADO: {cantidadAlistados}/{pedido.detalle_pedidos.length}
                   </span>
@@ -732,7 +725,7 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                         <span>
                           {pedido.cliente.zona.nombre_zona}
                           {pedido.cliente.localidad &&
-                          pedido.cliente.localidad.toLowerCase() !==
+                            pedido.cliente.localidad.toLowerCase() !==
                             pedido.cliente.zona.nombre_zona.toLowerCase()
                             ? ` · ${pedido.cliente.localidad}`
                             : pedido.cliente.zona.ciudad
@@ -748,7 +741,8 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                       <span className="inline-flex items-center gap-1.5 text-slate-600">
                         <User className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                         <span>
-                          {pedido.vendedor.nombre_completo}{' '}
+                          {pedido.registrado_por_nombre?.trim() ||
+                            pedido.vendedor.nombre_completo}{' '}
                           <strong className="font-mono text-slate-800">
                             ({pedido.vendedor.codigo_vendedor})
                           </strong>
@@ -783,19 +777,17 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                           key={det.id_detalle}
                           type="button"
                           onClick={() => toggleItemAlistado(det.id_detalle)}
-                          className={`touch-manipulation flex min-h-[52px] w-full items-center justify-between gap-2 rounded-xl border-2 px-3 py-2 text-left transition-all active:scale-[0.99] ${
-                            marcado
-                              ? 'border-emerald-500 bg-emerald-50/90 text-emerald-950'
-                              : 'border-slate-200 bg-slate-50/80 hover:border-slate-300'
-                          }`}
+                          className={`touch-manipulation flex min-h-[52px] w-full items-center justify-between gap-2 rounded-xl border-2 px-3 py-2 text-left transition-all active:scale-[0.99] ${marcado
+                            ? 'border-emerald-500 bg-emerald-50/90 text-emerald-950'
+                            : 'border-slate-200 bg-slate-50/80 hover:border-slate-300'
+                            }`}
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <span
-                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 ${
-                                marcado
-                                  ? 'border-emerald-600 bg-emerald-600 text-white'
-                                  : 'border-slate-400 bg-white text-transparent'
-                              }`}
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 ${marcado
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-400 bg-white text-transparent'
+                                }`}
                             >
                               <Check className="h-4 w-4" strokeWidth={3} />
                             </span>
@@ -822,11 +814,10 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                                 )}
                               </div>
                               <p
-                                className={`mt-0.5 text-sm font-extrabold leading-snug ${
-                                  marcado
-                                    ? 'line-through opacity-75'
-                                    : 'text-slate-900'
-                                }`}
+                                className={`mt-0.5 text-sm font-extrabold leading-snug ${marcado
+                                  ? 'line-through opacity-75'
+                                  : 'text-slate-900'
+                                  }`}
                               >
                                 {det.producto.nombre_producto}
                               </p>
@@ -866,11 +857,10 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                       href={`/despacho/${pedido.id_pedido}`}
                       prefetch={true}
                       onClick={() => setPedidoNavegandoId(pedido.id_pedido)}
-                      className={`touch-manipulation flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl border-b-4 px-4 py-3 text-sm font-black uppercase tracking-wide shadow-md transition-all active:translate-y-[2px] active:border-b-2 ${
-                        estaNavegando
-                          ? 'border-slate-950 bg-slate-900 text-[#FFCD00]'
-                          : 'border-red-950 bg-gradient-to-b from-[#C8102E] to-[#9E0B22] text-white hover:from-[#d61333] hover:to-[#85081C]'
-                      }`}
+                      className={`touch-manipulation flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl border-b-4 px-4 py-3 text-sm font-black uppercase tracking-wide shadow-md transition-all active:translate-y-[2px] active:border-b-2 ${estaNavegando
+                        ? 'border-slate-950 bg-slate-900 text-[#FFCD00]'
+                        : 'border-red-950 bg-gradient-to-b from-[#C8102E] to-[#9E0B22] text-white hover:from-[#d61333] hover:to-[#85081C]'
+                        }`}
                     >
                       {estaNavegando ? (
                         <Loader2

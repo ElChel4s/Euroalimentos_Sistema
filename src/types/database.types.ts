@@ -391,3 +391,26 @@ export interface VwVentasDesglosadasSac {
   subtotal_bs: number;
   estado: EstadoPedidoEnum;
 }
+
+// ============================================================================
+// TARIFAS ESPECIALES POR CLIENTE
+// ============================================================================
+
+/** `public.precios_especiales_cliente` */
+export interface PrecioEspecialCliente {
+  id_precio_especial: number;
+  id_cliente: number;
+  id_producto: number;
+  precio_especial: number;
+  actualizado_por: number | null;
+  actualizado_en: string;
+}
+
+export type PrecioEspecialClienteInsert = Omit<
+  PrecioEspecialCliente,
+  'id_precio_especial' | 'actualizado_en'
+>;
+
+export type PrecioEspecialClienteUpdate = Partial<
+  Omit<PrecioEspecialCliente, 'id_precio_especial'>
+>;

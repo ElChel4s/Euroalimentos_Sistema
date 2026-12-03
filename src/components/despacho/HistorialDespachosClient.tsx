@@ -548,7 +548,8 @@ export function HistorialDespachosClient({
 
                       <td className="px-4 py-3 align-middle">
                         <span className="font-semibold text-slate-800">
-                          {pedido.vendedor.nombre_completo}
+                          {pedido.registrado_por_nombre?.trim() ||
+                            pedido.vendedor.nombre_completo}
                         </span>
                       </td>
 
@@ -647,7 +648,11 @@ export function HistorialDespachosClient({
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-slate-600">
                       <span>{pedido.zona.nombre_zona}</span>
-                      <span>Vend: {pedido.vendedor.nombre_completo}</span>
+                      <span>
+                        Vend:{' '}
+                        {pedido.registrado_por_nombre?.trim() ||
+                          pedido.vendedor.nombre_completo}
+                      </span>
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-1.5 font-mono tabular-nums">
                       <span className="font-black text-slate-900">
@@ -850,7 +855,8 @@ export function HistorialDespachosClient({
                     Vendedor Asignado
                   </span>
                   <p className="font-bold text-slate-900">
-                    {pedidoDetalleModal.vendedor.nombre_completo}
+                    {pedidoDetalleModal.registrado_por_nombre?.trim() ||
+                      pedidoDetalleModal.vendedor.nombre_completo}
                   </p>
                 </div>
 

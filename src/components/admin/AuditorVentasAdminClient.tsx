@@ -2073,7 +2073,7 @@ export function AuditorVentasAdminClient({
                   className="mt-1.5 font-mono text-lg font-extrabold tabular-nums text-slate-900 sm:text-xl"
                 >
                   {formatNota(pedidoAuditar.nro_nota_venta)
-                    ? `Nota de Venta N° ${formatNota(pedidoAuditar.nro_nota_venta)}`
+                    ? `Nota de Entrega N° ${formatNota(pedidoAuditar.nro_nota_venta)}`
                     : 'Pedido sin Nota Asignada'}{' '}
                   <span className="text-base text-slate-500">
                     (#{formatPedidoCode(pedidoAuditar.id_pedido)})

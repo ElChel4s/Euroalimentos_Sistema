@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  obtenerPreciosEspecialesClientePreventaAction,
   registrarPreventaAction,
   type CategoriaPreventaItem,
   type ClientePreventaItem,
@@ -49,6 +50,7 @@ export interface PreventaMobileFormProps {
   codigoVendedor: string;
   metaDiariaKilos: number;
   esCuentaCompartida?: boolean;
+  esAdmin?: boolean;
 }
 
 interface PreventaDraftV1 {
@@ -67,6 +69,8 @@ interface LineaPreventa {
   peso_unidad_kilos: number;
   unidades: number;
   precio_kilo_bs: number;
+  es_tarifa_especial: boolean;
+  es_precio_editado_admin: boolean;
   kilos_estimados: number;
   requiere_produccion: boolean;
 }
@@ -123,6 +127,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
   codigoVendedor,
   metaDiariaKilos,
   esCuentaCompartida = false,
+  esAdmin = false,
 }) => {
   const router = useRouter();
   const draftStorageKey = `euroalimentos_preventa_draft_v1_${idVendedor ?? codigoVendedor}`;
@@ -163,6 +168,24 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     Record<number, number>
   >({});
 
+  // --- Tarifas Especiales por Cliente y Edición de Precio Admin ---
+  const [preciosEspecialesState, setPreciosEspecialesState] = useState<{
+    idCliente: number;
+    precios: Record<number, number>;
+  } | null>(null);
+  const [preciosEditadosAdmin, setPreciosEditadosAdmin] = useState<
+    Record<number, number>
+  >({});
+
+  const preciosEspeciales = useMemo(
+    () =>
+      clienteSeleccionado &&
+        preciosEspecialesState?.idCliente === clienteSeleccionado.id_cliente
+        ? preciosEspecialesState.precios
+        : {},
+    [clienteSeleccionado, preciosEspecialesState]
+  );
+
   // --- Estado de Observaciones, Cuenta Compartida, Persistencia y Envío ---
   const [registradoPorNombre, setRegistradoPorNombre] = useState('');
   const [observaciones, setObservaciones] = useState('');
@@ -187,8 +210,8 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
           const clienteValido =
             typeof parsed.clienteSeleccionadoId === 'number'
               ? (clientesIniciales.find(
-                  (c) => c.id_cliente === parsed.clienteSeleccionadoId
-                ) ?? null)
+                (c) => c.id_cliente === parsed.clienteSeleccionadoId
+              ) ?? null)
               : null;
 
           const productosVigentesSet = new Set(
@@ -251,6 +274,29 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     // Solo al montar o cambiar de clave de vendedor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftStorageKey]);
+
+  // --- Cargar Tarifas Especiales cada vez que cambia el cliente seleccionado ---
+  useEffect(() => {
+    let cancelado = false;
+    const idCliente = clienteSeleccionado?.id_cliente;
+    if (!idCliente) return;
+
+    obtenerPreciosEspecialesClientePreventaAction(idCliente)
+      .then((res) => {
+        if (!cancelado && res.ok) {
+          setPreciosEspecialesState({ idCliente, precios: res.precios });
+        }
+      })
+      .catch(() => {
+        if (!cancelado) {
+          setPreciosEspecialesState({ idCliente, precios: {} });
+        }
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [clienteSeleccionado?.id_cliente]);
 
   // --- Auto-guardado en localStorage al modificar cliente, ítems u obs ---
   useEffect(() => {
@@ -382,6 +428,22 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
           ? Number((cantidadIngresada * pesoUnidad).toFixed(3))
           : cantidadIngresada;
 
+        const precioEspecial = preciosEspeciales[p.id_producto];
+        const precioAdmin = esAdmin
+          ? preciosEditadosAdmin[p.id_producto]
+          : undefined;
+        const esPrecioEditadoAdmin =
+          precioAdmin !== undefined && Number.isFinite(precioAdmin);
+        const esTarifaEspecial =
+          !esPrecioEditadoAdmin &&
+          precioEspecial !== undefined &&
+          Number.isFinite(precioEspecial);
+        const precioEfectivo = esPrecioEditadoAdmin
+          ? precioAdmin
+          : esTarifaEspecial
+            ? precioEspecial
+            : p.precio_kilo_bs;
+
         return {
           id_producto: p.id_producto,
           codigo_sku: p.codigo_sku,
@@ -390,12 +452,14 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
           es_por_unidad: esUnidad,
           peso_unidad_kilos: pesoUnidad,
           unidades: esUnidad ? cantidadIngresada : 0,
-          precio_kilo_bs: p.precio_kilo_bs,
+          precio_kilo_bs: precioEfectivo,
+          es_tarifa_especial: esTarifaEspecial,
+          es_precio_editado_admin: esPrecioEditadoAdmin,
           kilos_estimados: kilosEstimados,
           requiere_produccion: p.requiere_produccion,
         };
       });
-  }, [productos, cantidadPorProducto]);
+  }, [productos, cantidadPorProducto, preciosEspeciales, preciosEditadosAdmin, esAdmin]);
 
   const totales = useMemo(() => {
     return lineasActivas.reduce(
@@ -441,6 +505,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     avanzarCatalogo = false
   ) => {
     setClienteSeleccionado(cliente);
+    setPreciosEditadosAdmin({});
     setFeedbackBanner(null);
     setSheetClienteOpen(false);
     if (avanzarCatalogo) {
@@ -518,6 +583,9 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
         items: lineasActivas.map((l) => ({
           id_producto: l.id_producto,
           kilos_estimados: l.kilos_estimados,
+          ...(esAdmin && preciosEditadosAdmin[l.id_producto] !== undefined
+            ? { precio_unitario_custom: preciosEditadosAdmin[l.id_producto] }
+            : {}),
         })),
       });
 
@@ -542,6 +610,8 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       }
       setBorradorRestaurado(false);
       setCantidadPorProducto({});
+      setPreciosEspecialesState(null);
+      setPreciosEditadosAdmin({});
       setRegistradoPorNombre('');
       setObservaciones('');
       setClienteSeleccionado(null);
@@ -564,7 +634,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     const mostrarRazon =
       Boolean(cliente.razon_social?.trim()) &&
       cliente.razon_social?.trim().toLowerCase() !==
-        cliente.nombre_comercial.trim().toLowerCase();
+      cliente.nombre_comercial.trim().toLowerCase();
 
     return (
       <div className="space-y-2.5">
@@ -670,13 +740,12 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
               <button
                 type="button"
                 onClick={() => setPasoActivo('cliente')}
-                className={`touch-manipulation flex min-h-[42px] items-center gap-2 rounded-xl border-2 px-3 text-xs font-black transition ${
-                  pasoActivo === 'cliente'
-                    ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-sm'
-                    : clienteSeleccionado
-                      ? 'border-emerald-600/40 bg-emerald-50 text-emerald-950 hover:bg-emerald-100/70'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                }`}
+                className={`touch-manipulation flex min-h-[42px] items-center gap-2 rounded-xl border-2 px-3 text-xs font-black transition ${pasoActivo === 'cliente'
+                  ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-sm'
+                  : clienteSeleccionado
+                    ? 'border-emerald-600/40 bg-emerald-50 text-emerald-950 hover:bg-emerald-100/70'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
               >
                 <span className="font-mono">01</span>
                 <span className="max-w-[180px] truncate">
@@ -691,13 +760,12 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
               <button
                 type="button"
                 onClick={() => setPasoActivo('catalogo')}
-                className={`touch-manipulation flex min-h-[42px] items-center gap-2 rounded-xl border-2 px-3 text-xs font-black transition ${
-                  pasoActivo === 'catalogo'
-                    ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-sm'
-                    : lineasActivas.length > 0
-                      ? 'border-amber-500/50 bg-amber-50 text-slate-900 hover:bg-amber-100/70'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                }`}
+                className={`touch-manipulation flex min-h-[42px] items-center gap-2 rounded-xl border-2 px-3 text-xs font-black transition ${pasoActivo === 'catalogo'
+                  ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-sm'
+                  : lineasActivas.length > 0
+                    ? 'border-amber-500/50 bg-amber-50 text-slate-900 hover:bg-amber-100/70'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
               >
                 <span className="font-mono">02</span>
                 <span>
@@ -710,11 +778,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
               <button
                 type="button"
                 onClick={() => setPasoActivo('detalle')}
-                className={`touch-manipulation flex min-h-[42px] items-center gap-2 rounded-xl border-2 px-3 text-xs font-black transition ${
-                  pasoActivo === 'detalle'
-                    ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-sm'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                }`}
+                className={`touch-manipulation flex min-h-[42px] items-center gap-2 rounded-xl border-2 px-3 text-xs font-black transition ${pasoActivo === 'detalle'
+                  ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-sm'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
               >
                 <span className="font-mono">03</span>
                 <span>Confirmar ({formatearBs(totales.totalBs)})</span>
@@ -727,13 +794,12 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
             <button
               type="button"
               onClick={() => setPasoActivo('cliente')}
-              className={`touch-manipulation flex min-h-[48px] flex-col items-center justify-center border-b-2 px-1.5 py-1 text-[11px] font-black transition ${
-                pasoActivo === 'cliente'
-                  ? 'border-[#C8102E] bg-white text-[#C8102E]'
-                  : clienteSeleccionado
-                    ? 'border-emerald-600 text-emerald-800'
-                    : 'border-transparent text-slate-500'
-              }`}
+              className={`touch-manipulation flex min-h-[48px] flex-col items-center justify-center border-b-2 px-1.5 py-1 text-[11px] font-black transition ${pasoActivo === 'cliente'
+                ? 'border-[#C8102E] bg-white text-[#C8102E]'
+                : clienteSeleccionado
+                  ? 'border-emerald-600 text-emerald-800'
+                  : 'border-transparent text-slate-500'
+                }`}
             >
               <span className="inline-flex items-center gap-1 font-mono text-[10px]">
                 {clienteSeleccionado && <Check className="h-3 w-3" />}
@@ -749,13 +815,12 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
             <button
               type="button"
               onClick={() => setPasoActivo('catalogo')}
-              className={`touch-manipulation flex min-h-[48px] flex-col items-center justify-center border-b-2 px-1.5 py-1 text-[11px] font-black transition ${
-                pasoActivo === 'catalogo'
-                  ? 'border-[#C8102E] bg-white text-[#C8102E]'
-                  : lineasActivas.length > 0
-                    ? 'border-amber-500 text-slate-900'
-                    : 'border-transparent text-slate-500'
-              }`}
+              className={`touch-manipulation flex min-h-[48px] flex-col items-center justify-center border-b-2 px-1.5 py-1 text-[11px] font-black transition ${pasoActivo === 'catalogo'
+                ? 'border-[#C8102E] bg-white text-[#C8102E]'
+                : lineasActivas.length > 0
+                  ? 'border-amber-500 text-slate-900'
+                  : 'border-transparent text-slate-500'
+                }`}
             >
               <span className="font-mono text-[10px]">
                 02 · {formatearKilos(totales.totalKilos)} kg
@@ -766,11 +831,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
             <button
               type="button"
               onClick={() => setPasoActivo('detalle')}
-              className={`touch-manipulation flex min-h-[48px] flex-col items-center justify-center border-b-2 px-1.5 py-1 text-[11px] font-black transition ${
-                pasoActivo === 'detalle'
-                  ? 'border-[#C8102E] bg-white text-[#C8102E]'
-                  : 'border-transparent text-slate-500'
-              }`}
+              className={`touch-manipulation flex min-h-[48px] flex-col items-center justify-center border-b-2 px-1.5 py-1 text-[11px] font-black transition ${pasoActivo === 'detalle'
+                ? 'border-[#C8102E] bg-white text-[#C8102E]'
+                : 'border-transparent text-slate-500'
+                }`}
             >
               <span className="font-mono text-[10px]">
                 03 · {lineasActivas.length} Ítems
@@ -809,11 +873,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
         {feedbackBanner && (
           <div
             role="status"
-            className={`mb-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border-2 px-3.5 py-2.5 shadow-sm ${
-              feedbackBanner.tipo === 'ok'
-                ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
-                : 'border-[#C8102E] bg-red-50 text-red-950'
-            }`}
+            className={`mb-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border-2 px-3.5 py-2.5 shadow-sm ${feedbackBanner.tipo === 'ok'
+              ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
+              : 'border-[#C8102E] bg-red-50 text-red-950'
+              }`}
           >
             <div className="flex items-center gap-2">
               {feedbackBanner.tipo === 'ok' ? (
@@ -856,11 +919,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
              ---------------------------------------------------------------- */}
           <section
             aria-labelledby="paso-cliente-titulo"
-            className={`relative flex-col overflow-hidden rounded-2xl border-2 bg-white shadow-sm transition-all duration-300 ease-out ${
-              pasoActivo === 'cliente'
-                ? 'flex min-h-0 flex-1 border-[#C8102E] lg:h-full lg:min-w-0 lg:flex-1'
-                : 'hidden border-slate-200/90 lg:flex lg:h-full lg:w-[270px] lg:shrink-0 xl:w-[290px]'
-            }`}
+            className={`relative flex-col overflow-hidden rounded-2xl border-2 bg-white shadow-sm transition-all duration-300 ease-out ${pasoActivo === 'cliente'
+              ? 'flex min-h-0 flex-1 border-[#C8102E] lg:h-full lg:min-w-0 lg:flex-1'
+              : 'hidden border-slate-200/90 lg:flex lg:h-full lg:w-[270px] lg:shrink-0 xl:w-[290px]'
+              }`}
           >
             <CharcuteriePatternBg variant="card" idSuffix="card-cliente" />
             <PlantCardHeaderStrip />
@@ -977,11 +1039,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <span
-                        className={`flex h-6 w-6 items-center justify-center rounded-md font-mono text-xs font-black ${
-                          clienteSeleccionado
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-slate-200 text-slate-700'
-                        }`}
+                        className={`flex h-6 w-6 items-center justify-center rounded-md font-mono text-xs font-black ${clienteSeleccionado
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-200 text-slate-700'
+                          }`}
                       >
                         {clienteSeleccionado ? (
                           <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
@@ -1030,11 +1091,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
              ---------------------------------------------------------------- */}
           <section
             aria-labelledby="paso-catalogo-titulo"
-            className={`relative flex-col overflow-hidden rounded-2xl border-2 bg-white shadow-sm transition-all duration-300 ease-out ${
-              pasoActivo === 'catalogo'
-                ? 'flex min-h-0 flex-1 border-[#C8102E] lg:h-full lg:min-w-0 lg:flex-1'
-                : 'hidden border-slate-200/90 lg:flex lg:h-full lg:w-[250px] lg:shrink-0 xl:w-[270px]'
-            }`}
+            className={`relative flex-col overflow-hidden rounded-2xl border-2 bg-white shadow-sm transition-all duration-300 ease-out ${pasoActivo === 'catalogo'
+              ? 'flex min-h-0 flex-1 border-[#C8102E] lg:h-full lg:min-w-0 lg:flex-1'
+              : 'hidden border-slate-200/90 lg:flex lg:h-full lg:w-[250px] lg:shrink-0 xl:w-[270px]'
+              }`}
           >
             <CharcuteriePatternBg variant="card" idSuffix="card-catalogo" />
             <PlantCardHeaderStrip />
@@ -1062,11 +1122,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                           key={tab}
                           type="button"
                           onClick={() => setFiltroFormato(tab)}
-                          className={`touch-manipulation min-h-[40px] shrink-0 whitespace-nowrap rounded-xl border-2 px-3 text-xs font-black uppercase transition ${
-                            activo
-                              ? 'border-slate-950 bg-slate-900 text-[#FFCD00]'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
+                          className={`touch-manipulation min-h-[40px] shrink-0 whitespace-nowrap rounded-xl border-2 px-3 text-xs font-black uppercase transition ${activo
+                            ? 'border-slate-950 bg-slate-900 text-[#FFCD00]'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
                         >
                           {tab === 'TODOS' ? 'Todos' : tab}
                         </button>
@@ -1117,11 +1176,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                       <button
                         type="button"
                         onClick={() => setFiltroCategoria('TODAS')}
-                        className={`touch-manipulation min-h-[34px] shrink-0 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-black transition ${
-                          filtroCategoria === 'TODAS'
-                            ? 'border-[#C8102E] bg-red-50 text-[#C8102E]'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
+                        className={`touch-manipulation min-h-[34px] shrink-0 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-black transition ${filtroCategoria === 'TODAS'
+                          ? 'border-[#C8102E] bg-red-50 text-[#C8102E]'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
                       >
                         Todas las líneas
                       </button>
@@ -1130,11 +1188,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                           key={cat.id_categoria}
                           type="button"
                           onClick={() => setFiltroCategoria(cat.id_categoria)}
-                          className={`touch-manipulation min-h-[34px] shrink-0 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-black transition ${
-                            filtroCategoria === cat.id_categoria
-                              ? 'border-[#C8102E] bg-red-50 text-[#C8102E]'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
+                          className={`touch-manipulation min-h-[34px] shrink-0 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-black transition ${filtroCategoria === cat.id_categoria
+                            ? 'border-[#C8102E] bg-red-50 text-[#C8102E]'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
                         >
                           {cat.nombre_categoria}
                         </button>
@@ -1160,21 +1217,37 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                         : cantidadIngresada;
                       const requiereProduccion = producto.requiere_produccion;
                       const tieneCantidad = cantidadIngresada > 0;
+                      const precioEspecialCard =
+                        preciosEspeciales[producto.id_producto];
+                      const precioAdminCard = esAdmin
+                        ? preciosEditadosAdmin[producto.id_producto]
+                        : undefined;
+                      const esPrecioAdminCard =
+                        precioAdminCard !== undefined &&
+                        Number.isFinite(precioAdminCard);
+                      const esTarifaEspecialCard =
+                        !esPrecioAdminCard &&
+                        precioEspecialCard !== undefined &&
+                        Number.isFinite(precioEspecialCard);
+                      const precioKiloEfectivo = esPrecioAdminCard
+                        ? precioAdminCard
+                        : esTarifaEspecialCard
+                          ? precioEspecialCard
+                          : producto.precio_kilo_bs;
                       const precioPorUnidad = Number(
-                        (producto.precio_kilo_bs * pesoUnidad).toFixed(2)
+                        (precioKiloEfectivo * pesoUnidad).toFixed(2)
                       );
                       const subtotalProducto = Number(
-                        (kilosEquivalentes * producto.precio_kilo_bs).toFixed(2)
+                        (kilosEquivalentes * precioKiloEfectivo).toFixed(2)
                       );
 
                       return (
                         <article
                           key={producto.id_producto}
-                          className={`flex flex-col gap-3 rounded-xl border-2 px-3.5 py-3 transition ${
-                            tieneCantidad
-                              ? 'border-[#C8102E] bg-red-50/45 shadow-sm'
-                              : 'border-slate-200 bg-white/95 hover:border-slate-300'
-                          }`}
+                          className={`flex flex-col gap-3 rounded-xl border-2 px-3.5 py-3 transition ${tieneCantidad
+                            ? 'border-[#C8102E] bg-red-50/45 shadow-sm'
+                            : 'border-slate-200 bg-white/95 hover:border-slate-300'
+                            }`}
                         >
                           {/* Fila 1: Badges de SKU/Formato + Nombre + Banda Prominente Stock/Precio */}
                           <div className="min-w-0 space-y-2">
@@ -1183,11 +1256,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                                 {producto.codigo_sku}
                               </span>
                               <span
-                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-black uppercase ${
-                                  producto.formato === 'VACIO'
-                                    ? 'bg-sky-100 text-sky-900'
-                                    : 'bg-amber-100 text-amber-900'
-                                }`}
+                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-black uppercase ${producto.formato === 'VACIO'
+                                  ? 'bg-sky-100 text-sky-900'
+                                  : 'bg-amber-100 text-amber-900'
+                                  }`}
                               >
                                 {producto.formato}
                               </span>
@@ -1217,7 +1289,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                             {/* Banda destacada: Stock Disponible vs. Precio */}
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/90 px-2.5 py-2">
                               {producto.stock_disponible_kilos <= 0 ||
-                              requiereProduccion ? (
+                                requiereProduccion ? (
                                 <span className="inline-flex items-center gap-1.5 rounded-lg border-2 border-[#C8102E] bg-red-100 px-2.5 py-1 font-mono text-sm font-black tabular-nums text-[#9E0B22] shadow-2xs">
                                   <AlertTriangle
                                     className="h-4 w-4 shrink-0 text-[#C8102E]"
@@ -1245,13 +1317,23 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                               )}
 
                               <div className="flex flex-wrap items-center gap-2">
+                                {esTarifaEspecialCard && (
+                                  <span className="rounded border border-amber-300 bg-[#FFCD00]/50 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase text-slate-950">
+                                    Tarifa Especial
+                                  </span>
+                                )}
+                                {esPrecioAdminCard && (
+                                  <span className="rounded border border-sky-300 bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase text-sky-950">
+                                    Precio Ajustado
+                                  </span>
+                                )}
                                 {esUnidad ? (
                                   <span className="whitespace-nowrap font-mono text-sm font-extrabold tabular-nums text-slate-900">
                                     {formatearBs(precioPorUnidad)} / unid.
                                   </span>
                                 ) : (
                                   <span className="whitespace-nowrap font-mono text-sm font-extrabold tabular-nums text-slate-900">
-                                    {formatearBs(producto.precio_kilo_bs)}/kg
+                                    {formatearBs(precioKiloEfectivo)}/kg
                                   </span>
                                 )}
                                 {tieneCantidad && (
@@ -1381,11 +1463,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                 <div className="flex shrink-0 items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <span
-                      className={`flex h-6 w-6 items-center justify-center rounded-md font-mono text-xs font-black ${
-                        lineasActivas.length > 0
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-200 text-slate-700'
-                      }`}
+                      className={`flex h-6 w-6 items-center justify-center rounded-md font-mono text-xs font-black ${lineasActivas.length > 0
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-200 text-slate-700'
+                        }`}
                     >
                       {lineasActivas.length > 0 ? (
                         <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
@@ -1473,11 +1554,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
              ---------------------------------------------------------------- */}
           <section
             aria-labelledby="paso-confirmar-titulo"
-            className={`relative flex-col overflow-hidden rounded-2xl border-2 bg-white shadow-md transition-all duration-300 ease-out ${
-              pasoActivo === 'detalle'
-                ? 'flex min-h-0 flex-1 border-[#C8102E] lg:h-full lg:min-w-0 lg:flex-1'
-                : 'hidden border-slate-200/90 lg:flex lg:h-full lg:w-[300px] lg:shrink-0 xl:w-[340px]'
-            }`}
+            className={`relative flex-col overflow-hidden rounded-2xl border-2 bg-white shadow-md transition-all duration-300 ease-out ${pasoActivo === 'detalle'
+              ? 'flex min-h-0 flex-1 border-[#C8102E] lg:h-full lg:min-w-0 lg:flex-1'
+              : 'hidden border-slate-200/90 lg:flex lg:h-full lg:w-[300px] lg:shrink-0 xl:w-[340px]'
+              }`}
           >
             <CharcuteriePatternBg variant="card" idSuffix="card-resumen" />
             <PlantCardHeaderStrip />
@@ -1572,9 +1652,8 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
 
                 {/* Lista Completa de Productos Seleccionados + Observaciones */}
                 <div
-                  className={`mt-2.5 min-h-0 flex-1 flex-col ${
-                    pasoActivo === 'detalle' ? 'flex' : 'hidden lg:flex'
-                  }`}
+                  className={`mt-2.5 min-h-0 flex-1 flex-col ${pasoActivo === 'detalle' ? 'flex' : 'hidden lg:flex'
+                    }`}
                 >
                   <div className="mb-1 flex items-center justify-between lg:hidden">
                     <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">
@@ -1611,9 +1690,56 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                                   ? `${linea.unidades} unid. · ${linea.kilos_estimados.toFixed(3)} kg`
                                   : `${linea.kilos_estimados} kg`}
                               </span>
-                              <span>
-                                × {formatearBs(linea.precio_kilo_bs)}/kg
-                              </span>
+                              {esAdmin ? (
+                                <label className="inline-flex items-center gap-1 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5">
+                                  <span className="text-[10px] font-bold text-slate-500">
+                                    Bs.
+                                  </span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    inputMode="decimal"
+                                    aria-label={`Precio por kilo de ${linea.nombre_producto}`}
+                                    value={linea.precio_kilo_bs}
+                                    onChange={(e) => {
+                                      const val = Number.parseFloat(
+                                        e.target.value.replace(',', '.')
+                                      );
+                                      setPreciosEditadosAdmin((prev) => {
+                                        if (
+                                          e.target.value.trim() === '' ||
+                                          !Number.isFinite(val) ||
+                                          val < 0
+                                        ) {
+                                          const next = { ...prev };
+                                          delete next[linea.id_producto];
+                                          return next;
+                                        }
+                                        return {
+                                          ...prev,
+                                          [linea.id_producto]: Number(
+                                            val.toFixed(2)
+                                          ),
+                                        };
+                                      });
+                                    }}
+                                    className="w-16 bg-transparent text-right font-mono text-[11px] font-black text-slate-950 focus:outline-none"
+                                  />
+                                  <span className="text-[10px] font-bold text-slate-500">
+                                    /kg
+                                  </span>
+                                </label>
+                              ) : (
+                                <span>
+                                  × {formatearBs(linea.precio_kilo_bs)}/kg
+                                </span>
+                              )}
+                              {linea.es_tarifa_especial && (
+                                <span className="rounded border border-amber-300 bg-[#FFCD00]/50 px-1 text-[9px] font-black text-slate-950">
+                                  TARIFA ESPECIAL
+                                </span>
+                              )}
                               {linea.requiere_produccion && (
                                 <span className="rounded bg-red-100 px-1 text-[9px] font-black text-[#C8102E]">
                                   REQ. PROD.
@@ -1888,11 +2014,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                     setFiltroZonaCliente('TODAS');
                     setLimiteClientesVisibles(CLIENTES_PAGE_SIZE);
                   }}
-                  className={`touch-manipulation min-h-[36px] shrink-0 whitespace-nowrap rounded-lg border px-3 text-xs font-black transition ${
-                    filtroZonaCliente === 'TODAS'
-                      ? 'border-slate-950 bg-slate-900 text-[#FFCD00]'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                  }`}
+                  className={`touch-manipulation min-h-[36px] shrink-0 whitespace-nowrap rounded-lg border px-3 text-xs font-black transition ${filtroZonaCliente === 'TODAS'
+                    ? 'border-slate-950 bg-slate-900 text-[#FFCD00]'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
                 >
                   Todas ({clientes.length})
                 </button>
@@ -1904,11 +2029,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                       setFiltroZonaCliente(z.nombre);
                       setLimiteClientesVisibles(CLIENTES_PAGE_SIZE);
                     }}
-                    className={`touch-manipulation min-h-[36px] shrink-0 whitespace-nowrap rounded-lg border px-3 text-xs font-bold transition ${
-                      filtroZonaCliente === z.nombre
-                        ? 'border-[#C8102E] bg-[#C8102E] text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
+                    className={`touch-manipulation min-h-[36px] shrink-0 whitespace-nowrap rounded-lg border px-3 text-xs font-bold transition ${filtroZonaCliente === z.nombre
+                      ? 'border-[#C8102E] bg-[#C8102E] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
                   >
                     {z.nombre} ({z.count})
                   </button>
@@ -1939,7 +2063,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                       clienteSeleccionado?.id_cliente === cliente.id_cliente;
                     const tieneNotaComercial = Boolean(
                       cliente.observaciones?.trim() ||
-                        cliente.regla_cortesia_habitual?.trim()
+                      cliente.regla_cortesia_habitual?.trim()
                     );
 
                     return (
@@ -1949,11 +2073,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                         onClick={() =>
                           aplicarClienteSeleccionado(cliente, false)
                         }
-                        className={`touch-manipulation flex min-h-[68px] w-full flex-col gap-1.5 rounded-xl border-2 p-3 text-left transition active:scale-[0.99] ${
-                          esActual
-                            ? 'border-[#C8102E] bg-red-50/80 shadow-sm'
-                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                        }`}
+                        className={`touch-manipulation flex min-h-[68px] w-full flex-col gap-1.5 rounded-xl border-2 p-3 text-left transition active:scale-[0.99] ${esActual
+                          ? 'border-[#C8102E] bg-red-50/80 shadow-sm'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                          }`}
                       >
                         <div className="flex w-full flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1961,11 +2084,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                               {cliente.codigo_cliente_sac}
                             </span>
                             <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-black uppercase ${
-                                cliente.forma_pago_habitual === 'CREDITO'
-                                  ? 'bg-sky-100 text-sky-900'
-                                  : 'bg-slate-100 text-slate-700'
-                              }`}
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-black uppercase ${cliente.forma_pago_habitual === 'CREDITO'
+                                ? 'bg-sky-100 text-sky-900'
+                                : 'bg-slate-100 text-slate-700'
+                                }`}
                             >
                               {cliente.forma_pago_habitual === 'CREDITO'
                                 ? `Crédito ${cliente.plazo_dias || 7}d`

@@ -13,6 +13,10 @@ import {
   type PedidoDespachoRowRaw,
   type ProductoCatalogoRowRaw,
 } from '@/lib/despacho/mappers';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
 interface DespachoPedidoPageProps {
@@ -46,14 +50,17 @@ async function EstacionPesajeContent({ idParam }: { idParam: string }) {
   }
 
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
 
   const [pedidoRes, productosRes] = await Promise.all([
-    supabase
+    dbClient
       .from('pedidos')
       .select(PEDIDO_DESPACHO_SELECT)
       .eq('id_pedido', pedidoId)
       .maybeSingle(),
-    supabase
+    dbClient
       .from('productos')
       .select(
         'id_producto, codigo_sku, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, stock_fisico_kilos'

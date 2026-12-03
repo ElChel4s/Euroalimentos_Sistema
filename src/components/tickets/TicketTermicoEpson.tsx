@@ -59,6 +59,7 @@ export interface PedidoTicketTermico {
   fecha_preventa: string;
   fecha_despacho: string | null;
   observaciones: string | null;
+  registrado_por_nombre?: string | null;
   cliente: {
     codigo_cliente_sac: string;
     nombre_comercial: string;
@@ -162,10 +163,14 @@ function ejecutarImpresionIframe(anchoPapelMm: AnchoPapelTermico): boolean {
     }
     .ticket-wrapper {
       width: ${anchoPapelMm}mm;
-      padding: 3mm 2.5mm;
+      padding: 3mm 2.5mm 8mm 2.5mm;
     }
     .ticket-header, .ticket-footer, .text-center {
       text-align: center;
+    }
+    .ticket-footer {
+      margin-top: 4px;
+      padding-bottom: 4mm;
     }
     .ticket-preview-box {
       margin-bottom: 6px;
@@ -255,6 +260,19 @@ function ejecutarImpresionIframe(anchoPapelMm: AnchoPapelTermico): boolean {
       font-weight: 900;
       text-transform: uppercase;
     }
+    .ticket-verse {
+      margin-top: 6px;
+      font-size: ${es58 ? '9px' : '10.5px'};
+      line-height: 1.35;
+      font-style: italic;
+      word-break: normal;
+      overflow-wrap: break-word;
+    }
+    .ticket-verse-ref {
+      margin-top: 3px;
+      font-size: ${es58 ? '9.5px' : '11px'};
+      font-weight: 800;
+    }
     .font-bold { font-weight: 700; }
     .font-extrabold { font-weight: 800; }
     .font-semibold { font-weight: 600; }
@@ -286,7 +304,7 @@ function ejecutarImpresionIframe(anchoPapelMm: AnchoPapelTermico): boolean {
 <html lang="es">
   <head>
     <meta charset="utf-8" />
-    <title>Ticket Térmico ${anchoPapelMm}mm</title>
+    <title>Nota de Entrega ${anchoPapelMm}mm</title>
     <style>${cssTermico}</style>
   </head>
   <body>
@@ -452,12 +470,12 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
         <div className="relative z-10 flex justify-center overflow-x-auto py-2">
           <article
             id="ticket-termico-print"
-            aria-label={`Nota de Despacho N° ${nroNotaMostrar}`}
+            aria-label={`Nota de Entrega N° ${nroNotaMostrar}`}
             style={{ width: anchoSeleccionado === 58 ? '58mm' : '80mm' }}
             className={`mx-auto bg-white font-mono tabular-nums text-black shadow-2xl ring-1 ring-slate-300 transition-all duration-200 ${
               es58mm
-                ? 'ticket-58mm px-2.5 py-4 text-[10.5px] leading-[1.3]'
-                : 'ticket-80mm px-4 py-5 text-[12px] leading-[1.35]'
+                ? 'ticket-58mm px-2.5 pt-4 pb-7 text-[10.5px] leading-[1.3]'
+                : 'ticket-80mm px-4 pt-5 pb-8 text-[12px] leading-[1.35]'
             }`}
           >
             <div className="no-print -mx-2.5 -mt-4 mb-3 h-1.5 border-b border-dashed border-slate-300 bg-slate-100" />
@@ -497,7 +515,7 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
                   es58mm ? 'text-[12.5px]' : 'text-[15px]'
                 }`}
               >
-                NOTA DE VENTA N° {nroNotaMostrar}
+                NOTA DE ENTREGA N° {nroNotaMostrar}
               </p>
 
               {pedido.nro_documento_sac && (
@@ -551,7 +569,9 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
               <div className="ticket-info-line">
                 <span>Vendedor: </span>
                 <strong className="font-bold">
-                  {pedido.vendedor.nombre_completo}
+                  {pedido.registrado_por_nombre?.trim() ||
+                    pedido.vendedor.nombre_completo ||
+                    'Vendedor sin asignar'}
                 </strong>
               </div>
 
@@ -680,8 +700,7 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
             )}
 
             {/* 5. PIE DEL COMPROBANTE INTERNO */}
-            <footer className="ticket-footer mt-1 space-y-1 text-center">
-              <p className="font-bold">Gracias por su preferencia</p>
+            <footer className="ticket-footer mt-1 pb-2 text-center">
               <p
                 className={`ticket-legend font-bold uppercase tracking-tight ${
                   es58mm ? 'text-[8.5px]' : 'text-[10px]'
@@ -689,9 +708,24 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
               >
                 COMPROBANTE INTERNO DE DESPACHO — NO VÁLIDO COMO FACTURA
               </p>
+              <p
+                className={`ticket-verse mt-2 italic leading-snug break-words ${
+                  es58mm ? 'text-[9px]' : 'text-[10.5px]'
+                }`}
+              >
+                &ldquo;Todo lo que hagan, háganlo de corazón, como para el Señor
+                y no para los hombres&rdquo;
+              </p>
+              <p
+                className={`ticket-verse-ref mt-1 font-extrabold ${
+                  es58mm ? 'text-[9.5px]' : 'text-[11px]'
+                }`}
+              >
+                Colosenses 3:23
+              </p>
             </footer>
 
-            <div className="no-print -mx-2.5 -mb-4 mt-4 h-2 border-t border-dashed border-slate-300 bg-slate-100" />
+            <div className="no-print -mx-2.5 -mb-7 mt-4 h-2 border-t border-dashed border-slate-300 bg-slate-100" />
           </article>
         </div>
       </div>
@@ -723,7 +757,7 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
           </Link>
           <div>
             <h1 className="text-base font-black tracking-tight text-slate-900 sm:text-lg">
-              Nota de Venta N° {nroNotaMostrar}
+              Nota de Entrega N° {nroNotaMostrar}
             </h1>
             <p className="font-mono text-[11px] font-semibold text-slate-500">
               {pedido.nro_documento_sac

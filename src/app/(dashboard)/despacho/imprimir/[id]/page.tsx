@@ -8,6 +8,10 @@ import {
 } from '@/components/tickets/TicketTermicoEpson';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
 import { requireRolesUsuario } from '@/lib/auth/session';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoPedidoEnum,
@@ -90,6 +94,8 @@ interface PedidoTicketRowRaw {
   plazo_dias: number;
   es_pedido_cortesia_pura: boolean;
   observaciones: string | null;
+  registrado_por_nombre: string | null;
+  id_vendedor: number | null;
   fecha_preventa: string;
   fecha_despacho: string | null;
   clientes: ClienteRelationRaw | ClienteRelationRaw[] | null;
@@ -138,8 +144,11 @@ async function ImprimirTicketContent({
   }
 
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
 
-  const { data, error } = await supabase
+  const { data, error } = await dbClient
     .from('pedidos')
     .select(
       `
@@ -151,6 +160,8 @@ async function ImprimirTicketContent({
       plazo_dias,
       es_pedido_cortesia_pura,
       observaciones,
+      registrado_por_nombre,
+      id_vendedor,
       fecha_preventa,
       fecha_despacho,
       clientes (
@@ -269,6 +280,7 @@ async function ImprimirTicketContent({
     fecha_preventa: row.fecha_preventa,
     fecha_despacho: row.fecha_despacho ?? null,
     observaciones: row.observaciones ?? null,
+    registrado_por_nombre: row.registrado_por_nombre?.trim() || null,
     cliente: {
       codigo_cliente_sac: cli?.codigo_cliente_sac ?? 'SIN-SAC',
       nombre_comercial: cli?.nombre_comercial ?? 'Cliente sin nombre',
@@ -282,8 +294,15 @@ async function ImprimirTicketContent({
     vendedor: {
       codigo_vendedor:
         perfilVend?.codigo_vendedor ??
-        (vend?.id_usuario ? `VND-${vend.id_usuario}` : 'SIN-COD'),
-      nombre_completo: vend?.nombre_completo ?? 'Vendedor sin asignar',
+        (vend?.id_usuario
+          ? `VND-${vend.id_usuario}`
+          : row.id_vendedor
+            ? `VND-${row.id_vendedor}`
+            : 'SIN-COD'),
+      nombre_completo:
+        row.registrado_por_nombre?.trim() ||
+        vend?.nombre_completo?.trim() ||
+        'Vendedor sin asignar',
     },
     despachador: {
       nombre_completo: desp?.nombre_completo ?? usuario.nombre_completo,

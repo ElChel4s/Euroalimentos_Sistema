@@ -2,7 +2,10 @@
 
 import { revalidatePath } from 'next/cache';
 import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
-import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
   FormatoProductoEnum,
@@ -61,12 +64,18 @@ export interface ClientePreventaItem {
   zonas_mercado?: { id_zona: number; nombre_zona: string } | null;
 }
 
+export interface RegistrarPreventaItemInput {
+  id_producto: number;
+  kilos_estimados: number;
+  precio_unitario_custom?: number;
+}
+
 export interface RegistrarPreventaInput {
   id_cliente: number;
   observaciones: string;
   observacion_preventa?: string;
   registrado_por_nombre?: string;
-  items: { id_producto: number; kilos_estimados: number }[];
+  items: RegistrarPreventaItemInput[];
   tipo_venta?: TipoVenta;
   plazo_dias?: number;
 }
@@ -128,6 +137,65 @@ function normalizeZonaRelation(
 ): ZonaRelationRaw | null {
   if (!value) return null;
   return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+/**
+ * Obtiene el mapa de precios especiales configurados para un cliente (`id_producto -> precio_especial`).
+ */
+export async function obtenerPreciosEspecialesClientePreventaAction(
+  idCliente: number
+): Promise<
+  { ok: true; precios: Record<number, number> } | { ok: false; error: string }
+> {
+  const usuario = await getUsuarioConPerfilActivo();
+  if (
+    !usuario ||
+    (usuario.rol !== 'VENDEDOR' && usuario.rol !== 'ADMINISTRADOR')
+  ) {
+    return {
+      ok: false,
+      error: 'Sesión no autorizada para consultar tarifas del cliente.',
+    };
+  }
+
+  if (!Number.isInteger(idCliente) || idCliente <= 0) {
+    return { ok: true, precios: {} };
+  }
+
+  const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
+
+  const { data, error } = await dbClient
+    .from('precios_especiales_cliente')
+    .select('id_producto, precio_especial')
+    .eq('id_cliente', idCliente);
+
+  if (error) {
+    const code = (error as { code?: string }).code;
+    if (
+      code === '42P01' ||
+      error.message.includes('precios_especiales_cliente')
+    ) {
+      return { ok: true, precios: {} };
+    }
+    return { ok: false, error: error.message };
+  }
+
+  const precios: Record<number, number> = {};
+  for (const row of (data ?? []) as {
+    id_producto: number;
+    precio_especial: number;
+  }[]) {
+    const idProd = Number(row.id_producto);
+    const val = Number(row.precio_especial);
+    if (idProd > 0 && Number.isFinite(val) && val >= 0) {
+      precios[idProd] = Number(val.toFixed(2));
+    }
+  }
+
+  return { ok: true, precios };
 }
 
 /**
@@ -204,6 +272,37 @@ export async function registrarPreventaAction(
     (input.observacion_preventa ?? input.observaciones ?? '').trim() || null;
 
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
+
+  // Consultar tarifas especiales vigentes para este cliente (server-side)
+  const preciosEspecialesMap = new Map<number, number>();
+  const productIds = Array.from(
+    new Set(itemsNormalizados.map((item) => item.id_producto))
+  );
+  if (productIds.length > 0) {
+    const { data: especialesData, error: especialesErr } = await dbClient
+      .from('precios_especiales_cliente')
+      .select('id_producto, precio_especial')
+      .eq('id_cliente', input.id_cliente)
+      .in('id_producto', productIds);
+
+    if (!especialesErr && Array.isArray(especialesData)) {
+      for (const row of especialesData as {
+        id_producto: number;
+        precio_especial: number;
+      }[]) {
+        const val = Number(row.precio_especial);
+        if (Number.isFinite(val) && val >= 0) {
+          preciosEspecialesMap.set(
+            Number(row.id_producto),
+            Number(val.toFixed(2))
+          );
+        }
+      }
+    }
+  }
 
   const { data, error } = await supabase.rpc('rpc_registrar_preventa', {
     p_id_cliente: input.id_cliente,
@@ -246,11 +345,7 @@ export async function registrarPreventaAction(
       camposPreventa.registrado_por_nombre = registradoPorNombre;
     }
 
-    const writeClient = process.env.SUPABASE_SERVICE_ROLE_KEY
-      ? createSupabaseAdminClient()
-      : supabase;
-
-    const { error: updateExtraError } = await writeClient
+    const { error: updateExtraError } = await dbClient
       .from('pedidos')
       .update(camposPreventa)
       .eq('id_pedido', idPedido);
@@ -259,6 +354,41 @@ export async function registrarPreventaAction(
       console.error(
         '[PREVENTA EXTRA FIELDS WARN]:',
         updateExtraError.message
+      );
+    }
+
+    // Congelar precio especial de cliente o precio manual editado por ADMINISTRADOR
+    const esAdmin = usuario.rol === 'ADMINISTRADOR';
+    const overrides: { id_producto: number; precio: number }[] = [];
+
+    for (const item of input.items) {
+      if (
+        esAdmin &&
+        typeof item.precio_unitario_custom === 'number' &&
+        Number.isFinite(item.precio_unitario_custom) &&
+        item.precio_unitario_custom >= 0
+      ) {
+        overrides.push({
+          id_producto: item.id_producto,
+          precio: Number(item.precio_unitario_custom.toFixed(2)),
+        });
+      } else if (preciosEspecialesMap.has(item.id_producto)) {
+        overrides.push({
+          id_producto: item.id_producto,
+          precio: preciosEspecialesMap.get(item.id_producto)!,
+        });
+      }
+    }
+
+    if (overrides.length > 0) {
+      await Promise.all(
+        overrides.map((ov) =>
+          dbClient
+            .from('detalle_pedidos')
+            .update({ precio_unitario_congelado: ov.precio })
+            .eq('id_pedido', idPedido)
+            .eq('id_producto', ov.id_producto)
+        )
       );
     }
   }

@@ -87,6 +87,7 @@ export interface PedidoDespachoItem {
   plazo_dias: number;
   es_pedido_cortesia_pura: boolean;
   observaciones: string | null;
+  registrado_por_nombre: string | null;
   fecha_preventa: string;
   cliente: ClienteDespachoItem;
   vendedor: VendedorDespachoItem;
@@ -102,7 +103,9 @@ export const PEDIDO_DESPACHO_SELECT = `
   plazo_dias,
   es_pedido_cortesia_pura,
   observaciones,
+  registrado_por_nombre,
   fecha_preventa,
+  id_vendedor,
   clientes!inner (
     id_cliente,
     codigo_cliente_sac,
@@ -213,7 +216,9 @@ export interface PedidoDespachoRowRaw {
   plazo_dias: number;
   es_pedido_cortesia_pura: boolean;
   observaciones: string | null;
+  registrado_por_nombre?: string | null;
   fecha_preventa: string;
+  id_vendedor?: number | null;
   clientes: ClienteRelationRaw | ClienteRelationRaw[] | null;
   vendedor: VendedorRelationRaw | VendedorRelationRaw[] | null;
   detalle_pedidos: DetallePedidoRowRaw[] | null;
@@ -290,6 +295,7 @@ export function mapPedidoDespachoRow(
     plazo_dias: Number(row.plazo_dias ?? 0),
     es_pedido_cortesia_pura: Boolean(row.es_pedido_cortesia_pura),
     observaciones: row.observaciones ?? null,
+    registrado_por_nombre: row.registrado_por_nombre?.trim() || null,
     fecha_preventa: row.fecha_preventa,
     cliente: {
       id_cliente: Number(cli?.id_cliente ?? 0),
@@ -312,11 +318,18 @@ export function mapPedidoDespachoRow(
       },
     },
     vendedor: {
-      id_usuario: Number(vend?.id_usuario ?? 0),
-      nombre_completo: vend?.nombre_completo ?? 'Vendedor sin asignar',
+      id_usuario: Number(vend?.id_usuario ?? row.id_vendedor ?? 0),
+      nombre_completo:
+        vend?.nombre_completo?.trim() ||
+        row.registrado_por_nombre?.trim() ||
+        'Vendedor sin asignar',
       codigo_vendedor:
         perfilVend?.codigo_vendedor ??
-        (vend?.id_usuario ? `VND-${vend.id_usuario}` : 'SIN-COD'),
+        (vend?.id_usuario
+          ? `VND-${vend.id_usuario}`
+          : row.id_vendedor
+            ? `VND-${row.id_vendedor}`
+            : 'SIN-COD'),
     },
     detalle_pedidos: detalles,
   };

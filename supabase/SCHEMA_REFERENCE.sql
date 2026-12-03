@@ -13,6 +13,7 @@ CREATE TABLE public.usuarios (
   auth_id uuid UNIQUE,
   requiere_cambio_clave boolean NOT NULL DEFAULT false,
   codigo_empleado_sac character varying UNIQUE,
+  es_cuenta_compartida boolean NOT NULL DEFAULT false,
   CONSTRAINT usuarios_pkey PRIMARY KEY (id_usuario),
   CONSTRAINT usuarios_auth_id_fkey FOREIGN KEY (auth_id) REFERENCES auth.users(id)
 );
@@ -115,10 +116,20 @@ CREATE TABLE public.pedidos (
   tipo_venta USER-DEFINED NOT NULL DEFAULT 'CONTADO'::tipo_venta_enum,
   plazo_dias integer NOT NULL DEFAULT 0 CHECK (plazo_dias >= 0),
   nro_documento_sac integer UNIQUE,
+  registrado_por_nombre character varying,
+  observacion_preventa text,
+  id_repartidor integer,
+  modalidad_venta USER-DEFINED,
+  plazo_credito_dias smallint DEFAULT 0 CHECK (plazo_credito_dias >= 0 AND plazo_credito_dias <= 3),
+  estado_cobro USER-DEFINED NOT NULL DEFAULT 'PENDIENTE'::estado_cobro_enum,
+  monto_cobrado_bs numeric,
+  observacion_entrega text,
+  fecha_entrega timestamp with time zone,
   CONSTRAINT pedidos_pkey PRIMARY KEY (id_pedido),
   CONSTRAINT pedidos_id_despachador_fkey FOREIGN KEY (id_despachador) REFERENCES public.usuarios(id_usuario),
   CONSTRAINT pedidos_id_cliente_fkey FOREIGN KEY (id_cliente) REFERENCES public.clientes(id_cliente),
-  CONSTRAINT pedidos_id_vendedor_fkey FOREIGN KEY (id_vendedor) REFERENCES public.usuarios(id_usuario)
+  CONSTRAINT pedidos_id_vendedor_fkey FOREIGN KEY (id_vendedor) REFERENCES public.usuarios(id_usuario),
+  CONSTRAINT pedidos_id_repartidor_fkey FOREIGN KEY (id_repartidor) REFERENCES public.usuarios(id_usuario)
 );
 CREATE TABLE public.detalle_pedidos (
   id_detalle integer NOT NULL DEFAULT nextval('detalle_pedidos_id_detalle_seq'::regclass),
@@ -196,20 +207,23 @@ CREATE TABLE public.anulaciones_pedido (
   CONSTRAINT anulaciones_pedido_id_administrador_fkey FOREIGN KEY (id_administrador) REFERENCES public.perfil_administrador(id_usuario),
   CONSTRAINT anulaciones_pedido_id_movimiento_reingreso_fkey FOREIGN KEY (id_movimiento_reingreso) REFERENCES public.movimientos_kardex(id_movimiento)
 );
-
--- ENUM ADICIONAL:
--- tipo_venta_enum: 'CONTADO' | 'CREDITO'
---
--- VISTAS CONTABLES SAC:
--- public.vw_reporte_ventas_diario_sac (
---   nro_nota, fecha_venta, codigo_cliente, cliente, zona_mercado,
---   vendedor, total_kilos_vendidos, total_kilos_cortesia, monto_total_bs, estado
--- )
--- public.vw_ventas_desglosadas_sac (
---   id_pedido, id_detalle, nro_nota, nro_documento_sac, fecha_venta, fecha_despacho,
---   tipo_venta, plazo_dias, id_cliente, codigo_cliente, cliente, razon_social, nit_ci,
---   id_zona, zona_mercado, localidad, id_vendedor, codigo_empleado_sac, vendedor,
---   id_producto, codigo_sku, nombre_producto, categoria, formato, unidad_medida,
---   peso_unidad_kilos, es_cortesia, kilos_estimados, cantidad_final_kilos,
---   cantidad_facturada_unidad_o_kg, precio_unitario_congelado, subtotal_bs, estado
--- )
+CREATE TABLE public.perfil_repartidor (
+  id_usuario integer NOT NULL,
+  placa_vehiculo character varying,
+  zona_ruta_habitual character varying DEFAULT 'Ruta General'::character varying,
+  puede_editar_monto_cobrado boolean NOT NULL DEFAULT true,
+  CONSTRAINT perfil_repartidor_pkey PRIMARY KEY (id_usuario),
+  CONSTRAINT perfil_repartidor_id_usuario_fkey FOREIGN KEY (id_usuario) REFERENCES public.usuarios(id_usuario)
+);
+CREATE TABLE public.precios_especiales_cliente (
+  id_precio_especial integer NOT NULL DEFAULT nextval('precios_especiales_cliente_id_precio_especial_seq'::regclass),
+  id_cliente integer NOT NULL,
+  id_producto integer NOT NULL,
+  precio_especial numeric NOT NULL CHECK (precio_especial >= 0::numeric),
+  actualizado_por integer,
+  actualizado_en timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT precios_especiales_cliente_pkey PRIMARY KEY (id_precio_especial),
+  CONSTRAINT precios_especiales_cliente_id_cliente_fkey FOREIGN KEY (id_cliente) REFERENCES public.clientes(id_cliente),
+  CONSTRAINT precios_especiales_cliente_id_producto_fkey FOREIGN KEY (id_producto) REFERENCES public.productos(id_producto),
+  CONSTRAINT precios_especiales_cliente_actualizado_por_fkey FOREIGN KEY (actualizado_por) REFERENCES public.usuarios(id_usuario)
+);

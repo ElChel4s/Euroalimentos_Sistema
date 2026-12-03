@@ -59,6 +59,23 @@ const CHIPS_OBSERVACION_ENTREGA = [
   'Cliente abonó parcial en efectivo',
 ] as const;
 
+const TIMEZONE_BOLIVIA = 'America/La_Paz';
+
+function obtenerFechaBoliviaIso(isoTimestamp?: string | null): string {
+  const fecha = isoTimestamp ? new Date(isoTimestamp) : new Date();
+  if (Number.isNaN(fecha.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIMEZONE_BOLIVIA,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(fecha);
+  const year = parts.find((p) => p.type === 'year')?.value ?? '';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '';
+  return year && month && day ? `${year}-${month}-${day}` : '';
+}
+
 function formatBs(valor: number): string {
   return `Bs. ${valor.toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -151,6 +168,53 @@ export function RepartidorRutaClient({
       pendientes,
       cobrados,
       totalCobradoBs: Number(totalCobradoBs.toFixed(2)),
+    };
+  }, [pedidos]);
+
+  const resumenCobrosHoy = useMemo(() => {
+    const hoyIso = obtenerFechaBoliviaIso();
+    let efectivoBs = 0;
+    let qrBs = 0;
+    let porCobrarCreditoBs = 0;
+
+    for (const p of pedidos) {
+      const fechaRef = p.fecha_entrega ?? p.fecha_despacho ?? p.fecha_preventa;
+      if (!hoyIso || obtenerFechaBoliviaIso(fechaRef) !== hoyIso) continue;
+
+      const montoCobrado = Number(p.monto_cobrado_bs ?? 0);
+
+      if (p.estado_cobro === 'EFECTIVO') {
+        const cobradoEfectivo =
+          p.monto_cobrado_bs !== null ? montoCobrado : p.total_bs;
+        efectivoBs += cobradoEfectivo;
+        if (p.modalidad_venta === 'CREDITO') {
+          const saldo = p.total_bs - cobradoEfectivo;
+          if (saldo > 0.009) porCobrarCreditoBs += saldo;
+        }
+      } else if (p.estado_cobro === 'QR') {
+        const cobradoQr =
+          p.monto_cobrado_bs !== null ? montoCobrado : p.total_bs;
+        qrBs += cobradoQr;
+        if (p.modalidad_venta === 'CREDITO') {
+          const saldo = p.total_bs - cobradoQr;
+          if (saldo > 0.009) porCobrarCreditoBs += saldo;
+        }
+      } else if (
+        p.estado_cobro === 'POR_COBRAR' ||
+        p.modalidad_venta === 'CREDITO'
+      ) {
+        const saldo =
+          p.monto_cobrado_bs !== null
+            ? Math.max(0, p.total_bs - montoCobrado)
+            : p.total_bs;
+        porCobrarCreditoBs += saldo;
+      }
+    }
+
+    return {
+      efectivoBs: Number(efectivoBs.toFixed(2)),
+      qrBs: Number(qrBs.toFixed(2)),
+      porCobrarCreditoBs: Number(porCobrarCreditoBs.toFixed(2)),
     };
   }, [pedidos]);
 
@@ -344,6 +408,53 @@ export function RepartidorRutaClient({
               <span className="mt-0.5 block truncate font-mono text-sm font-black tabular-nums text-slate-950 sm:text-base">
                 {formatBs(metricasRuta.totalCobradoBs)}
               </span>
+            </div>
+          </div>
+
+          {/* Desglose en Tiempo Real: Resumen de Cobros en Ruta (Hoy) */}
+          <div
+            aria-label="Resumen de Cobros en Ruta (Hoy)"
+            className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                Resumen de Cobros en Ruta (Hoy)
+              </span>
+              <span className="font-mono text-[10px] font-bold text-slate-500">
+                Tiempo real
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-lg border border-emerald-200 bg-white px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wide text-emerald-800">
+                  <Banknote className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span className="truncate">Efectivo</span>
+                </div>
+                <span className="mt-0.5 block truncate font-mono text-xs font-black tabular-nums text-slate-950 sm:text-sm">
+                  {formatBs(resumenCobrosHoy.efectivoBs)}
+                </span>
+              </div>
+
+              <div className="rounded-lg border border-sky-200 bg-white px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wide text-sky-800">
+                  <QrCode className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                  <span className="truncate">QR</span>
+                </div>
+                <span className="mt-0.5 block truncate font-mono text-xs font-black tabular-nums text-slate-950 sm:text-sm">
+                  {formatBs(resumenCobrosHoy.qrBs)}
+                </span>
+              </div>
+
+              <div className="rounded-lg border border-amber-300 bg-white px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wide text-[#9E0B22]">
+                  <Clock className="h-3.5 w-3.5 shrink-0 text-[#C8102E]" />
+                  <span className="truncate">Por Cobrar</span>
+                </div>
+                <span className="mt-0.5 block truncate font-mono text-xs font-black tabular-nums text-[#9E0B22] sm:text-sm">
+                  {formatBs(resumenCobrosHoy.porCobrarCreditoBs)}
+                </span>
+              </div>
             </div>
           </div>
         </div>

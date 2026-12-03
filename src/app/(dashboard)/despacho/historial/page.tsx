@@ -11,6 +11,10 @@ import type {
 } from '@/components/tickets/TicketTermicoEpson';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
 import { requireRolesUsuario } from '@/lib/auth/session';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoPedidoEnum,
@@ -83,6 +87,8 @@ interface PedidoHistorialRowRaw {
   estado: EstadoPedidoEnum;
   es_pedido_cortesia_pura: boolean;
   observaciones: string | null;
+  registrado_por_nombre?: string | null;
+  id_vendedor?: number | null;
   fecha_preventa: string;
   fecha_despacho: string | null;
   clientes: ClienteRelationRaw | ClienteRelationRaw[] | null;
@@ -105,8 +111,11 @@ async function HistorialDespachosContent() {
     usuario.perfil_despachador?.identificador_balanza ?? 'BALANZA-GANCHO-01';
 
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
 
-  const { data, error } = await supabase
+  const { data, error } = await dbClient
     .from('pedidos')
     .select(
       `
@@ -118,6 +127,8 @@ async function HistorialDespachosContent() {
       plazo_dias,
       es_pedido_cortesia_pura,
       observaciones,
+      registrado_por_nombre,
+      id_vendedor,
       fecha_preventa,
       fecha_despacho,
       clientes!inner (
@@ -280,8 +291,9 @@ async function HistorialDespachosContent() {
       fecha_preventa: row.fecha_preventa,
       fecha_despacho: row.fecha_despacho,
       observaciones: row.observaciones,
+      registrado_por_nombre: row.registrado_por_nombre?.trim() || null,
       id_zona: zonaRel?.id_zona ?? 0,
-      id_vendedor: vendedorRel?.id_usuario ?? 0,
+      id_vendedor: vendedorRel?.id_usuario ?? row.id_vendedor ?? 0,
       kilos_vendidos_total: totales.vendidos,
       kilos_cortesia_total: totales.cortesia,
       total_cobrado_bs: totales.cobrado,
@@ -296,8 +308,17 @@ async function HistorialDespachosContent() {
         ciudad: zonaRel?.ciudad ?? 'Bolivia',
       },
       vendedor: {
-        codigo_vendedor: perfilVendedorRel?.codigo_vendedor ?? 'S/C',
-        nombre_completo: vendedorRel?.nombre_completo ?? 'Vendedor',
+        codigo_vendedor:
+          perfilVendedorRel?.codigo_vendedor ??
+          (vendedorRel?.id_usuario
+            ? `VND-${vendedorRel.id_usuario}`
+            : row.id_vendedor
+              ? `VND-${row.id_vendedor}`
+              : 'S/C'),
+        nombre_completo:
+          vendedorRel?.nombre_completo?.trim() ||
+          row.registrado_por_nombre?.trim() ||
+          'Vendedor sin asignar',
       },
       despachador: {
         nombre_completo:

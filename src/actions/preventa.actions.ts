@@ -75,6 +75,7 @@ export interface RegistrarPreventaInput {
   observaciones: string;
   observacion_preventa?: string;
   registrado_por_nombre?: string;
+  usar_tarifa_especial?: boolean;
   items: RegistrarPreventaItemInput[];
   tipo_venta?: TipoVenta;
   plazo_dias?: number;
@@ -276,12 +277,14 @@ export async function registrarPreventaAction(
     ? createSupabaseAdminClient()
     : supabase;
 
-  // Consultar tarifas especiales vigentes para este cliente (server-side)
+  const aplicarTarifaEspecial = Boolean(input.usar_tarifa_especial);
+
+  // Consultar tarifas especiales solo si el pedido confirmó usar tarifa especial
   const preciosEspecialesMap = new Map<number, number>();
   const productIds = Array.from(
     new Set(itemsNormalizados.map((item) => item.id_producto))
   );
-  if (productIds.length > 0) {
+  if (aplicarTarifaEspecial && productIds.length > 0) {
     const { data: especialesData, error: especialesErr } = await dbClient
       .from('precios_especiales_cliente')
       .select('id_producto, precio_especial')
@@ -372,7 +375,10 @@ export async function registrarPreventaAction(
           id_producto: item.id_producto,
           precio: Number(item.precio_unitario_custom.toFixed(2)),
         });
-      } else if (preciosEspecialesMap.has(item.id_producto)) {
+      } else if (
+        aplicarTarifaEspecial &&
+        preciosEspecialesMap.has(item.id_producto)
+      ) {
         overrides.push({
           id_producto: item.id_producto,
           precio: preciosEspecialesMap.get(item.id_producto)!,

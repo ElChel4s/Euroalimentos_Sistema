@@ -95,7 +95,7 @@ async function AdminNuevoPedidoContent() {
       dbClient
         .from('productos')
         .select(
-          'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, stock_minimo_alerta, precio_kilo_bs, stock_disponible_kilos, categorias_producto(nombre_categoria), producto_categorias(id_categoria)'
+          'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, stock_minimo_alerta, precio_kilo_bs, stock_disponible_kilos, categorias_producto!productos_id_categoria_fkey(id_categoria, nombre_categoria), producto_categorias(id_categoria)'
         )
         .eq('activo', true)
         .order('nombre_producto', { ascending: true }),

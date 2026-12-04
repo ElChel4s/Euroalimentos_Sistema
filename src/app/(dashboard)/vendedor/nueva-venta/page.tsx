@@ -8,6 +8,10 @@ import type {
 import { PreventaMobileForm } from '@/components/forms/PreventaMobileForm';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
 import { requireRolesUsuario } from '@/lib/auth/session';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
   FormatoProductoEnum,
@@ -70,29 +74,32 @@ async function NuevaVentaContent() {
   const usuario = await requireRolesUsuario(['VENDEDOR', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
 
   const [clientesRes, zonasRes, productosRes, categoriasRes] =
     await Promise.all([
-      supabase
+      dbClient
         .from('clientes')
         .select(
           'id_cliente, codigo_cliente_sac, nombre_comercial, razon_social, id_zona, nit_ci, telefono, direccion, localidad, forma_pago_habitual, plazo_dias, limite_credito_bs, regla_cortesia_habitual, observaciones, zonas_mercado(id_zona, nombre_zona)'
         )
         .eq('activo', true)
         .order('nombre_comercial', { ascending: true }),
-      supabase
+      dbClient
         .from('zonas_mercado')
         .select('id_zona, nombre_zona')
         .eq('activo', true)
         .order('nombre_zona', { ascending: true }),
-      supabase
+      dbClient
         .from('productos')
         .select(
-          'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, stock_minimo_alerta, precio_kilo_bs, stock_disponible_kilos, categorias_producto(nombre_categoria), producto_categorias(id_categoria)'
+          'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, stock_minimo_alerta, precio_kilo_bs, stock_disponible_kilos, categorias_producto!productos_id_categoria_fkey(id_categoria, nombre_categoria), producto_categorias(id_categoria)'
         )
         .eq('activo', true)
         .order('nombre_producto', { ascending: true }),
-      supabase
+      dbClient
         .from('categorias_producto')
         .select('id_categoria, nombre_categoria')
         .order('nombre_categoria', { ascending: true }),

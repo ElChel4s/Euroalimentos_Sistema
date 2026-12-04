@@ -161,17 +161,36 @@ function ejecutarImpresionIframe(anchoPapelMm: AnchoPapelTermico): boolean {
     }
     html, body {
       width: ${anchoPapelMm}mm;
-      background: #ffffff;
-      color: #000000;
-      font-family: 'Courier New', Courier, monospace;
+      background: #ffffff !important;
+      color: #000000 !important;
+      font-family: 'Arial', 'Helvetica', sans-serif;
+      font-variant-numeric: tabular-nums;
       font-size: ${es58 ? '11px' : '12px'};
       line-height: 1.35;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+      -webkit-font-smoothing: none !important;
+    }
+    .ticket-wrapper,
+    .ticket-wrapper * {
+      color: #000000 !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+      -webkit-font-smoothing: none !important;
+    }
+    @media print {
+      html, body, .ticket-wrapper, .ticket-wrapper * {
+        color: #000000 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        -webkit-font-smoothing: none !important;
+      }
     }
     .ticket-wrapper {
       width: ${anchoPapelMm}mm;
       padding: 3mm 2.5mm 8mm 2.5mm;
+      font-family: 'Arial', 'Helvetica', sans-serif;
+      font-variant-numeric: tabular-nums;
     }
     .ticket-header, .ticket-footer, .text-center {
       text-align: center;
@@ -182,7 +201,7 @@ function ejecutarImpresionIframe(anchoPapelMm: AnchoPapelTermico): boolean {
     }
     .ticket-preview-box {
       margin-bottom: 6px;
-      border: 1px dashed #000000;
+      border: 1.5px dashed #000000;
       padding: 3px 4px;
       text-align: center;
       font-weight: 900;
@@ -190,89 +209,136 @@ function ejecutarImpresionIframe(anchoPapelMm: AnchoPapelTermico): boolean {
       font-size: ${es58 ? '9px' : '10.5px'};
     }
     .ticket-brand {
-      font-size: ${es58 ? '14px' : '17px'};
+      font-size: 16px;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.025em;
+    }
+    .ticket-subbrand {
+      margin-top: 2px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .ticket-doc-title {
+      font-size: 14px;
       font-weight: 900;
       text-transform: uppercase;
       letter-spacing: -0.01em;
     }
-    .ticket-subbrand {
-      margin-top: 2px;
-      font-size: ${es58 ? '10px' : '11.5px'};
-      font-weight: 600;
-    }
-    .ticket-doc-title {
-      font-size: ${es58 ? '12.5px' : '15px'};
-      font-weight: 900;
-      text-transform: uppercase;
-    }
     .ticket-meta {
       margin-top: 3px;
-      font-size: ${es58 ? '9.5px' : '11px'};
-      font-weight: 600;
+      font-size: 11px;
+      font-weight: 700;
     }
     .ticket-divider {
       margin: 6px 0;
-      border-bottom: 1px dashed #000000;
+      border-bottom: 1.5px dashed #000000;
     }
     .ticket-info-line {
       margin-bottom: 2px;
+      font-size: ${es58 ? '11px' : '12px'};
+      line-height: 1.35;
       word-break: break-word;
+    }
+    .ticket-info-label {
+      font-weight: 600;
+    }
+    .ticket-info-value {
+      font-weight: 800;
     }
     .ticket-cols-header {
       display: flex;
       justify-content: space-between;
-      font-weight: 700;
+      font-size: 11px;
+      font-weight: 900;
+      text-transform: uppercase;
       padding-bottom: 3px;
-      font-size: ${es58 ? '9.5px' : '10.5px'};
+    }
+    .ticket-items-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
     }
     .ticket-item-row {
       margin-bottom: 6px;
+      line-height: 1.3;
       break-inside: avoid;
       page-break-inside: avoid;
+    }
+    .ticket-item-name {
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
     }
     .ticket-row {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
-      gap: 4px;
+      gap: 6px;
+    }
+    .ticket-item-detail {
+      font-size: 12px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .ticket-item-subtotal {
+      font-size: 12px;
+      font-weight: 900;
+      text-align: right;
+      white-space: nowrap;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
     }
     .ticket-total-line {
-      margin-bottom: 3px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 4px;
+      font-size: 12px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
     }
     .ticket-total-box {
       margin: 6px 0;
       border-top: 2px solid #000000;
       border-bottom: 2px solid #000000;
-      padding: 5px 0;
+      padding: 6px 0;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-weight: 800;
+      gap: 6px;
+      font-weight: 900;
     }
     .ticket-total-label {
-      font-size: ${es58 ? '11.5px' : '13.5px'};
+      font-size: 16px;
       font-weight: 900;
+      line-height: 1.15;
     }
     .ticket-total-amount {
-      font-size: ${es58 ? '14.5px' : '16.5px'};
+      font-size: 16px;
       font-weight: 900;
+      text-align: right;
+      white-space: nowrap;
+      flex-shrink: 0;
       font-variant-numeric: tabular-nums;
     }
     .ticket-obs {
-      font-size: ${es58 ? '9.5px' : '10.5px'};
+      font-size: 12px;
+      font-weight: 700;
       word-break: break-word;
     }
     .ticket-legend {
       margin-top: 3px;
       color: #000000;
-      font-size: ${es58 ? '8.5px' : '10px'};
-      font-weight: 900;
+      font-size: 10px;
+      font-weight: 800;
       text-transform: uppercase;
+      line-height: 1.25;
     }
     .ticket-verse {
       margin-top: 6px;
       color: #000000;
-      font-size: ${es58 ? '10px' : '11.5px'};
+      font-size: 11px;
       line-height: 1.35;
       font-style: normal;
       font-weight: 700;
@@ -282,9 +348,9 @@ function ejecutarImpresionIframe(anchoPapelMm: AnchoPapelTermico): boolean {
     .ticket-verse-ref {
       margin-top: 3px;
       color: #000000;
-      font-size: ${es58 ? '10.5px' : '12px'};
+      font-size: 12px;
       font-style: normal;
-      font-weight: 800;
+      font-weight: 900;
     }
     .not-italic { font-style: normal; }
     .text-black { color: #000000; }
@@ -294,6 +360,8 @@ function ejecutarImpresionIframe(anchoPapelMm: AnchoPapelTermico): boolean {
     .font-black { font-weight: 900; }
     .uppercase { text-transform: uppercase; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
+    .tracking-wide { letter-spacing: 0.025em; }
+    .tracking-tight { letter-spacing: -0.025em; }
   `;
 
   const iframe = document.createElement('iframe');
@@ -462,7 +530,7 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
               </span>
             ) : (
               <span className="font-mono text-[11px] font-semibold text-slate-500">
-                ESC/POS MONOSPACE
+                ESC/POS • ALTA NITIDEZ
               </span>
             )}
 
@@ -486,19 +554,22 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
           <article
             id="ticket-termico-print"
             aria-label={`Nota de Entrega N° ${nroNotaMostrar}`}
-            style={{ width: anchoSeleccionado === 58 ? '58mm' : '80mm' }}
-            className={`mx-auto bg-white font-mono tabular-nums text-black shadow-2xl ring-1 ring-slate-300 transition-all duration-200 ${
+            style={{
+              width: anchoSeleccionado === 58 ? '58mm' : '80mm',
+              fontFamily: "'Arial', 'Helvetica', sans-serif",
+            }}
+            className={`mx-auto bg-white tabular-nums text-black shadow-2xl ring-1 ring-slate-300 transition-all duration-200 print:m-0 print:shadow-none print:ring-0 ${
               es58mm
-                ? 'ticket-58mm px-2.5 pt-4 pb-7 text-[10.5px] leading-[1.3]'
-                : 'ticket-80mm px-4 pt-5 pb-8 text-[12px] leading-[1.35]'
+                ? 'ticket-58mm px-2.5 pt-4 pb-7 text-[11px] leading-[1.3]'
+                : 'ticket-80mm px-4 pt-5 pb-8 text-xs leading-[1.35]'
             }`}
           >
             <div className="no-print -mx-2.5 -mt-4 mb-3 h-1.5 border-b border-dashed border-slate-300 bg-slate-100" />
 
             {/* 1. CABECERA DEL COMPROBANTE INTERNO */}
-            <header className="ticket-header text-center">
+            <header className="ticket-header text-center text-black">
               {esVistaPrevia && (
-                <div className="ticket-preview-box mb-2 border border-dashed border-black bg-amber-50 px-1.5 py-1 text-center font-black uppercase text-black">
+                <div className="ticket-preview-box mb-2 border-[1.5px] border-dashed border-black bg-amber-50 px-1.5 py-1 text-center font-black uppercase text-black print:bg-transparent">
                   <p className={es58mm ? 'text-[9px]' : 'text-[10.5px]'}>
                     *** VISTA PREVIA - PENDIENTE DE CIERRE ***
                   </p>
@@ -508,95 +579,90 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
                 </div>
               )}
 
-              <h2
-                className={`ticket-brand font-bold uppercase tracking-tight text-black ${
-                  es58mm ? 'text-[14px]' : 'text-[17px]'
-                }`}
-              >
+              <h2 className="ticket-brand text-base font-black uppercase tracking-wide text-black">
                 EUROALIMENTOS S.R.L.
               </h2>
-              <p
-                className={`ticket-subbrand mt-0.5 text-center font-semibold text-black ${
-                  es58mm ? 'text-[10px]' : 'text-[11.5px]'
-                }`}
-              >
+              <p className="ticket-subbrand mt-0.5 text-center text-xs font-bold text-black">
                 Planta Procesadora de Embutidos
               </p>
 
-              <div className="ticket-divider my-2 border-b border-dashed border-black" />
+              <div className="ticket-divider my-2 border-b-[1.5px] border-dashed border-black" />
 
-              <p
-                className={`ticket-doc-title font-bold uppercase tracking-tight text-black ${
-                  es58mm ? 'text-[12.5px]' : 'text-[15px]'
-                }`}
-              >
+              <p className="ticket-doc-title text-sm font-black uppercase tracking-tight text-black">
                 NOTA DE ENTREGA N° {nroNotaMostrar}
               </p>
 
               {pedido.nro_documento_sac && (
-                <p
-                  className={`ticket-meta mt-0.5 font-bold text-black ${
-                    es58mm ? 'text-[9.5px]' : 'text-[11px]'
-                  }`}
-                >
+                <p className="ticket-meta mt-0.5 text-[11px] font-bold text-black">
                   Doc. SAC N° {pedido.nro_documento_sac}
                 </p>
               )}
 
-              <p
-                className={`ticket-meta mt-1 font-semibold text-black ${
-                  es58mm ? 'text-[9px]' : 'text-[10.5px]'
-                }`}
-              >
+              <p className="ticket-meta mt-1 text-[11px] font-bold text-black">
                 Ref. #PED-{String(pedido.id_pedido).padStart(3, '0')} |{' '}
                 {formatearFechaHoraBolivia(fechaTicket)}
               </p>
             </header>
 
-            <div className="ticket-divider my-2 border-b border-dashed border-black" />
+            <div className="ticket-divider my-2 border-b-[1.5px] border-dashed border-black" />
 
             {/* 2. TRAZABILIDAD DEL COMPROBANTE */}
-            <section aria-label="Datos Operativos" className="space-y-0.5">
+            <section
+              aria-label="Datos Operativos"
+              className={`space-y-0.5 text-black ${
+                es58mm ? 'text-[11px]' : 'text-xs'
+              }`}
+            >
               <div className="ticket-info-line">
-                <span>Cliente: </span>
-                <strong className="font-bold">
+                <span className="ticket-info-label font-semibold text-black">
+                  Cliente:{' '}
+                </span>
+                <strong className="ticket-info-value font-extrabold text-black">
                   {pedido.cliente.codigo_cliente_sac} -{' '}
                   {pedido.cliente.nombre_comercial}
                 </strong>
               </div>
 
               <div className="ticket-info-line">
-                <span>Zona: </span>
-                <strong className="font-bold">{pedido.zona.nombre_zona}</strong>
+                <span className="ticket-info-label font-semibold text-black">
+                  Zona:{' '}
+                </span>
+                <strong className="ticket-info-value font-extrabold text-black">
+                  {pedido.zona.nombre_zona}
+                </strong>
               </div>
 
               <div className="ticket-info-line">
-                <span>Vendedor: </span>
-                <strong className="font-bold uppercase">
+                <span className="ticket-info-label font-semibold text-black">
+                  Vendedor:{' '}
+                </span>
+                <strong className="ticket-info-value font-extrabold uppercase text-black">
                   {resolverNombreVendedorTicket(pedido)}
                 </strong>
               </div>
 
               <div className="ticket-info-line">
-                <span>Despacho: </span>
-                <strong className="font-bold">
+                <span className="ticket-info-label font-semibold text-black">
+                  Despacho:{' '}
+                </span>
+                <strong className="ticket-info-value font-extrabold text-black">
                   {pedido.despachador.nombre_completo}
                 </strong>
               </div>
             </section>
 
-            <div className="ticket-divider my-2 border-b border-dashed border-black" />
+            <div className="ticket-divider my-2 border-b-[1.5px] border-dashed border-black" />
 
             {/* 3. DETALLE DE PESAJE REAL */}
-            <section aria-label="Detalle de Pesaje Real">
-              <div className="ticket-cols-header flex justify-between pb-1 text-[10px] font-bold">
+            <section aria-label="Detalle de Pesaje Real" className="text-black">
+              <div className="ticket-cols-header flex justify-between pb-1 text-[11px] font-black uppercase text-black">
                 <span>PRODUCTO / PESO X P.U.</span>
                 <span>SUBTOTAL</span>
               </div>
 
-              <div className="ticket-divider mb-2 border-b border-dashed border-black" />
+              <div className="ticket-divider mb-2 border-b-[1.5px] border-dashed border-black" />
 
-              <div className="space-y-2">
+              <div className="ticket-items-list space-y-2">
                 {detallesCalculados.map((item) => {
                   const esUnidad =
                     String(item.unidad_medida ?? 'KILO').toUpperCase() ===
@@ -615,31 +681,31 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
                   return (
                     <div
                       key={item.id_detalle}
-                      className="ticket-item-row leading-snug"
+                      className="ticket-item-row leading-snug text-black"
                     >
-                      <div className="font-bold">
+                      <div className="ticket-item-name text-xs font-extrabold uppercase text-black">
                         {item.esCortesiaEfectiva ? '[CORTESIA] ' : ''}
                         {item.nombre_producto} [{item.formato}]
                       </div>
 
                       {!item.esCortesiaEfectiva ? (
-                        <div className="ticket-row flex items-baseline justify-between gap-1 tabular-nums">
-                          <span>
+                        <div className="ticket-row flex items-baseline justify-between gap-1.5 tabular-nums text-black">
+                          <span className="ticket-item-detail text-xs font-bold tabular-nums text-black">
                             {esUnidad
                               ? `${unidLabel} (${Number(item.kilosEfectivos).toFixed(3)} kg) x Bs ${(Number(item.precio_unitario_congelado) * pesoUnid).toFixed(2)}`
                               : `${Number(item.kilosEfectivos).toFixed(3)} kg x Bs ${Number(item.precio_unitario_congelado).toFixed(2)}`}
                           </span>
-                          <strong className="font-bold tabular-nums">
+                          <strong className="ticket-item-subtotal shrink-0 text-right text-xs font-black tabular-nums text-black">
                             {Number(item.subtotalEfectivoBs).toFixed(2)} Bs
                           </strong>
                         </div>
                       ) : (
-                        <div className="ticket-row flex items-baseline justify-between gap-1 tabular-nums">
-                          <span>
+                        <div className="ticket-row flex items-baseline justify-between gap-1.5 tabular-nums text-black">
+                          <span className="ticket-item-detail text-xs font-bold tabular-nums text-black">
                             {Number(item.kilosEfectivos).toFixed(3)} kg
                             [CORTESIA]
                           </span>
-                          <strong className="font-bold tabular-nums">
+                          <strong className="ticket-item-subtotal shrink-0 text-right text-xs font-black tabular-nums text-black">
                             0.00 Bs
                           </strong>
                         </div>
@@ -650,42 +716,36 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
               </div>
             </section>
 
-            <div className="ticket-divider my-2 border-b border-dashed border-black" />
+            <div className="ticket-divider my-2 border-b-[1.5px] border-dashed border-black" />
 
             {/* 4. TOTALES */}
             <section
               aria-label="Totales de Pesaje y Cobro"
-              className="space-y-1"
+              className="space-y-1 text-black"
             >
               {pesoCortesiaKg > 0 && (
-                <div className="ticket-row ticket-total-line flex justify-between">
+                <div className="ticket-row ticket-total-line flex justify-between text-xs font-bold text-black">
                   <span>Peso Cortesía:</span>
-                  <span className="font-semibold tabular-nums">
+                  <span className="font-extrabold tabular-nums text-black">
                     {formatearKilos(pesoCortesiaKg)} kg
                   </span>
                 </div>
               )}
 
-              <div className="ticket-row ticket-total-line flex justify-between font-bold">
-                <strong className="font-bold">Total kilos entregados:</strong>
-                <strong className="font-bold tabular-nums">
+              <div className="ticket-row ticket-total-line flex justify-between text-xs font-extrabold text-black">
+                <strong className="font-extrabold text-black">
+                  Total kilos entregados:
+                </strong>
+                <strong className="font-extrabold tabular-nums text-black">
                   {formatearKilos(pesoTotalEntregadoKg)} kg
                 </strong>
               </div>
 
-              <div className="ticket-total-box my-1.5 flex items-center justify-between gap-1 border-y-2 border-black py-1.5 font-extrabold">
-                <span
-                  className={`ticket-total-label ${
-                    es58mm ? 'text-[11.5px]' : 'text-[13.5px]'
-                  }`}
-                >
+              <div className="ticket-total-box my-1.5 flex items-center justify-between gap-2 border-y-2 border-black py-1.5 text-black">
+                <span className="ticket-total-label text-base font-black leading-tight text-black">
                   Total a pagar (Bs):
                 </span>
-                <span
-                  className={`ticket-total-amount tracking-tight tabular-nums ${
-                    es58mm ? 'text-[14.5px]' : 'text-[16.5px]'
-                  }`}
-                >
+                <span className="ticket-total-amount shrink-0 text-right text-base font-black tracking-tight tabular-nums text-black">
                   {formatearBolivianos(totalPagarBs)}
                 </span>
               </div>
@@ -693,36 +753,26 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
 
             {pedido.observaciones && pedido.observaciones.trim() !== '' && (
               <>
-                <div className="ticket-obs text-[10.5px]">
-                  <span className="font-bold">Obs.: </span>
-                  <span>{pedido.observaciones}</span>
+                <div className="ticket-obs text-xs font-bold text-black">
+                  <span className="font-extrabold text-black">Obs.: </span>
+                  <span className="font-bold text-black">
+                    {pedido.observaciones}
+                  </span>
                 </div>
-                <div className="ticket-divider my-2 border-b border-dashed border-black" />
+                <div className="ticket-divider my-2 border-b-[1.5px] border-dashed border-black" />
               </>
             )}
 
             {/* 5. PIE DEL COMPROBANTE INTERNO */}
             <footer className="ticket-footer mt-1 pb-2 text-center text-black">
-              <p
-                className={`ticket-legend font-bold uppercase tracking-tight text-black ${
-                  es58mm ? 'text-[8.5px]' : 'text-[10px]'
-                }`}
-              >
-                COMPROBANTE INTERNO DE DESPACHO — NO VÁLIDO COMO FACTURA
+              <p className="ticket-legend text-[10px] font-extrabold uppercase tracking-tight text-black">
+                COMPROBANTE INTERNO DE DESPACHO – NO VÁLIDO COMO FACTURA
               </p>
-              <p
-                className={`ticket-verse mt-2 not-italic font-bold text-black leading-snug break-words ${
-                  es58mm ? 'text-[10px]' : 'text-[11.5px]'
-                }`}
-              >
+              <p className="ticket-verse mt-2 not-italic text-[11px] font-bold leading-snug text-black break-words">
                 &ldquo;Todo lo que hagan, háganlo de corazón, como para el Señor
                 y no para los hombres&rdquo;
               </p>
-              <p
-                className={`ticket-verse-ref mt-1 not-italic font-extrabold text-black ${
-                  es58mm ? 'text-[10.5px]' : 'text-[12px]'
-                }`}
-              >
+              <p className="ticket-verse-ref mt-1 not-italic text-xs font-black text-black">
                 Colosenses 3:23
               </p>
             </footer>

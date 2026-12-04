@@ -36,3 +36,40 @@ body {
     font-size: 16px;
   }
 }
+
+/* Impresión térmica de alta nitidez (80mm y 58mm) */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #ticket-termico-print,
+  #ticket-termico-print *,
+  .ticket-wrapper,
+  .ticket-wrapper * {
+    color: #000000 !important;
+    border-color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    -webkit-font-smoothing: none !important;
+    font-family: 'Arial', 'Helvetica', sans-serif !important;
+    font-variant-numeric: tabular-nums !important;
+  }
+
+  #ticket-termico-print {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    --tw-ring-shadow: 0 0 #0000 !important;
+    margin: 0 !important;
+  }
+}

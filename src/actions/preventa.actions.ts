@@ -286,10 +286,13 @@ export async function registrarPreventaAction(
         : Number(rawData ?? 0);
 
   if (Number.isFinite(idPedido) && idPedido > 0) {
-    const camposPreventa: Record<string, string | null> = {
+    const camposPreventa: Record<string, string | number | null> = {
+      id_vendedor: usuario.id_usuario,
       observacion_preventa: observacionPreventa,
     };
-    if (registradoPorNombre) {
+    if (usuario.es_cuenta_compartida && registradoPorNombre) {
+      camposPreventa.registrado_por_nombre = registradoPorNombre;
+    } else if (registradoPorNombre) {
       camposPreventa.registrado_por_nombre = registradoPorNombre;
     }
 
@@ -462,6 +465,7 @@ export async function registrarPedidoAdminAction(
     await dbClient
       .from('pedidos')
       .update({
+        id_vendedor: usuario.id_usuario,
         observacion_preventa: obsLimpia,
         tipo_venta: tipoVenta,
         plazo_dias: plazoDias,

@@ -8,6 +8,10 @@ import {
 } from '@/components/admin/AuditorVentasAdminClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
 import { requireRolesUsuario } from '@/lib/auth/session';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoCobro,
@@ -108,8 +112,11 @@ async function AdminHistorialContent() {
   const usuario = await requireRolesUsuario(['ADMINISTRADOR']);
 
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
 
-  const { data, error } = await supabase
+  const { data, error } = await dbClient
     .from('pedidos')
     .select(
       `
@@ -143,7 +150,9 @@ async function AdminHistorialContent() {
       ),
       vendedor:usuarios!pedidos_id_vendedor_fkey (
         id_usuario,
-        nombre_completo
+        nombre_completo,
+        username,
+        es_cuenta_compartida
       ),
       despachador:usuarios!pedidos_id_despachador_fkey (
         id_usuario,
@@ -317,7 +326,11 @@ async function AdminHistorialContent() {
       },
       vendedor: {
         id_usuario: vendedorRel?.id_usuario ?? 0,
-        nombre_completo: vendedorRel?.nombre_completo ?? 'Vendedor',
+        nombre_completo:
+          row.registrado_por_nombre?.trim()
+            ? row.registrado_por_nombre.trim().toUpperCase()
+            : vendedorRel?.nombre_completo?.trim().toUpperCase() ||
+              'VENDEDOR SIN ASIGNAR',
       },
       despachador: despachadorRel
         ? {

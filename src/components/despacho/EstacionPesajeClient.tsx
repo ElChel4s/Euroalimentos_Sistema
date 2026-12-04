@@ -38,6 +38,7 @@ import {
 import { confirmarDespachoAction } from '@/actions/despacho.actions';
 import { PlantCardHeaderStrip } from '@/components/forms/PreventaBrandDecor';
 import {
+  resolverNombreVendedorTicket,
   TicketTermicoEpson,
   type AnchoPapelTermico,
   type PedidoTicketTermico,
@@ -782,8 +783,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-slate-900">
-                      {pedido.registrado_por_nombre?.trim() ||
-                        pedido.vendedor.nombre_completo}
+                      {resolverNombreVendedorTicket(pedido)}
                     </p>
                     <p className="font-mono text-xs font-semibold text-slate-500">
                       {pedido.vendedor.codigo_vendedor}

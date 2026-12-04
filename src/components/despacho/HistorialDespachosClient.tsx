@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  resolverNombreVendedorTicket,
   TicketTermicoEpson,
   type AnchoPapelTermico,
   type PedidoTicketTermico,
@@ -153,7 +154,10 @@ export function HistorialDespachosClient({
     const mapa = new Map<number, string>();
     pedidosDespachados.forEach((pedido) => {
       if (!mapa.has(pedido.id_vendedor)) {
-        mapa.set(pedido.id_vendedor, pedido.vendedor.nombre_completo);
+        mapa.set(
+          pedido.id_vendedor,
+          pedido.vendedor.nombre_completo.trim() || 'VENDEDOR SIN ASIGNAR'
+        );
       }
     });
     return Array.from(mapa.entries())
@@ -548,8 +552,7 @@ export function HistorialDespachosClient({
 
                       <td className="px-4 py-3 align-middle">
                         <span className="font-semibold text-slate-800">
-                          {pedido.registrado_por_nombre?.trim() ||
-                            pedido.vendedor.nombre_completo}
+                          {resolverNombreVendedorTicket(pedido)}
                         </span>
                       </td>
 
@@ -649,9 +652,7 @@ export function HistorialDespachosClient({
                     <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-slate-600">
                       <span>{pedido.zona.nombre_zona}</span>
                       <span>
-                        Vend:{' '}
-                        {pedido.registrado_por_nombre?.trim() ||
-                          pedido.vendedor.nombre_completo}
+                        Vend: {resolverNombreVendedorTicket(pedido)}
                       </span>
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-1.5 font-mono tabular-nums">
@@ -855,8 +856,7 @@ export function HistorialDespachosClient({
                     Vendedor Asignado
                   </span>
                   <p className="font-bold text-slate-900">
-                    {pedidoDetalleModal.registrado_por_nombre?.trim() ||
-                      pedidoDetalleModal.vendedor.nombre_completo}
+                    {resolverNombreVendedorTicket(pedidoDetalleModal)}
                   </p>
                 </div>
 

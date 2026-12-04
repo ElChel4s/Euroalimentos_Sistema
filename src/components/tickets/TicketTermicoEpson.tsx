@@ -26,6 +26,14 @@ import type {
   TipoVenta,
   UnidadMedidaEnum,
 } from '@/types/database.types';
+import {
+  resolverNombreVendedorTicket,
+  VENDEDOR_SIN_ASIGNAR_LABEL,
+  type PedidoConVendedorResolvible,
+} from '@/lib/tickets/vendedor';
+
+export { resolverNombreVendedorTicket, VENDEDOR_SIN_ASIGNAR_LABEL };
+export type { PedidoConVendedorResolvible };
 
 // ============================================================================
 // 1. TIPOS ALINEADOS A SCHEMA_REFERENCE.sql
@@ -558,10 +566,7 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
               <div className="ticket-info-line">
                 <span>Vendedor: </span>
                 <strong className="font-bold uppercase">
-                  {pedido.registrado_por_nombre?.trim()
-                    ? pedido.registrado_por_nombre.trim().toUpperCase()
-                    : pedido.vendedor.nombre_completo?.trim() ||
-                      'Vendedor sin asignar'}
+                  {resolverNombreVendedorTicket(pedido)}
                 </strong>
               </div>
 

@@ -36,6 +36,7 @@ import type {
   ZonaDespachoItem,
 } from '@/lib/despacho/mappers';
 import type { FormatoProductoEnum } from '@/types/database.types';
+import { resolverNombreVendedorTicket } from '@/lib/tickets/vendedor';
 
 export type {
   ClienteDespachoItem,
@@ -254,7 +255,8 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
     >();
     pedidosPendientes.forEach((p) => {
       map.set(p.vendedor.id_usuario, {
-        nombre_completo: p.vendedor.nombre_completo,
+        nombre_completo:
+          p.vendedor.nombre_completo.trim() || 'VENDEDOR SIN ASIGNAR',
         codigo_vendedor: p.vendedor.codigo_vendedor,
       });
     });
@@ -741,8 +743,7 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                       <span className="inline-flex items-center gap-1.5 text-slate-600">
                         <User className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                         <span>
-                          {pedido.registrado_por_nombre?.trim() ||
-                            pedido.vendedor.nombre_completo}{' '}
+                          {resolverNombreVendedorTicket(pedido)}{' '}
                           <strong className="font-mono text-slate-800">
                             ({pedido.vendedor.codigo_vendedor})
                           </strong>

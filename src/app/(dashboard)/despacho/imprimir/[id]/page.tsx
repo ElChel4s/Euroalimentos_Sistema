@@ -8,6 +8,7 @@ import {
 } from '@/components/tickets/TicketTermicoEpson';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
 import { requireRolesUsuario } from '@/lib/auth/session';
+import { completarVendedoresFaltantes } from '@/lib/despacho/mappers';
 import {
   createSupabaseAdminClient,
   hasSupabaseAdminEnv,
@@ -47,7 +48,9 @@ interface PerfilVendedorRelationRaw {
 interface VendedorRelationRaw {
   id_usuario: number;
   nombre_completo: string;
-  perfil_vendedor: PerfilVendedorRelationRaw | PerfilVendedorRelationRaw[] | null;
+  username?: string | null;
+  es_cuenta_compartida?: boolean;
+  perfil_vendedor?: PerfilVendedorRelationRaw | PerfilVendedorRelationRaw[] | null;
 }
 
 interface PerfilDespachadorRelationRaw {
@@ -179,6 +182,8 @@ async function ImprimirTicketContent({
       vendedor:usuarios!pedidos_id_vendedor_fkey (
         id_usuario,
         nombre_completo,
+        username,
+        es_cuenta_compartida,
         perfil_vendedor (
           codigo_vendedor
         )
@@ -255,27 +260,17 @@ async function ImprimirTicketContent({
     );
   }
 
-  const row = data as unknown as PedidoTicketRowRaw;
+  const [row] = await completarVendedoresFaltantes(
+    [data as unknown as PedidoTicketRowRaw],
+    dbClient,
+    supabase
+  );
   const cli = normalizeRelation(row.clientes);
   const zona = normalizeRelation(cli?.zonas_mercado);
-  let vend = normalizeRelation(row.vendedor);
-  if (!vend && row.id_vendedor && row.id_vendedor > 0) {
-    const { data: sellerFallback } = await dbClient
-      .from('usuarios')
-      .select('id_usuario, nombre_completo, perfil_vendedor(codigo_vendedor)')
-      .eq('id_usuario', row.id_vendedor)
-      .maybeSingle();
-    if (sellerFallback) {
-      vend = sellerFallback as unknown as VendedorRelationRaw;
-    }
-  }
+  const vend = normalizeRelation(row.vendedor);
   const perfilVend = normalizeRelation(vend?.perfil_vendedor);
   const desp = normalizeRelation(row.despachador);
   const perfilDesp = normalizeRelation(desp?.perfil_despachador);
-
-  const registradoPorMayus = row.registrado_por_nombre?.trim()
-    ? row.registrado_por_nombre.trim().toUpperCase()
-    : null;
 
   const pedido: PedidoTicketTermico = {
     id_pedido: Number(row.id_pedido),
@@ -294,7 +289,7 @@ async function ImprimirTicketContent({
     fecha_preventa: row.fecha_preventa,
     fecha_despacho: row.fecha_despacho ?? null,
     observaciones: row.observaciones ?? null,
-    registrado_por_nombre: registradoPorMayus,
+    registrado_por_nombre: row.registrado_por_nombre?.trim() || null,
     cliente: {
       codigo_cliente_sac: cli?.codigo_cliente_sac ?? 'SIN-SAC',
       nombre_comercial: cli?.nombre_comercial ?? 'Cliente sin nombre',
@@ -313,10 +308,7 @@ async function ImprimirTicketContent({
           : row.id_vendedor
             ? `VND-${row.id_vendedor}`
             : 'SIN-COD'),
-      nombre_completo:
-        registradoPorMayus ||
-        vend?.nombre_completo?.trim() ||
-        'Vendedor sin asignar',
+      nombre_completo: vend?.nombre_completo?.trim() || '',
     },
     despachador: {
       nombre_completo: desp?.nombre_completo ?? usuario.nombre_completo,

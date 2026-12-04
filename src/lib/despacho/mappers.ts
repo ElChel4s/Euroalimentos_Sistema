@@ -43,6 +43,8 @@ export interface VendedorDespachoItem {
   id_usuario: number;
   nombre_completo: string;
   codigo_vendedor: string;
+  username?: string | null;
+  es_cuenta_compartida?: boolean;
 }
 
 export interface ProductoDespachoItem {
@@ -128,6 +130,8 @@ export const PEDIDO_DESPACHO_SELECT = `
   vendedor:usuarios!pedidos_id_vendedor_fkey (
     id_usuario,
     nombre_completo,
+    username,
+    es_cuenta_compartida,
     perfil_vendedor (
       codigo_vendedor
     )
@@ -179,10 +183,15 @@ interface PerfilVendedorRelationRaw {
   codigo_vendedor: string;
 }
 
-interface VendedorRelationRaw {
+export interface VendedorRelationRaw {
   id_usuario: number;
   nombre_completo: string;
-  perfil_vendedor: PerfilVendedorRelationRaw | PerfilVendedorRelationRaw[] | null;
+  username?: string | null;
+  es_cuenta_compartida?: boolean;
+  perfil_vendedor?:
+    | PerfilVendedorRelationRaw
+    | PerfilVendedorRelationRaw[]
+    | null;
 }
 
 interface ProductoRelationRaw {
@@ -321,12 +330,7 @@ export function mapPedidoDespachoRow(
     },
     vendedor: {
       id_usuario: Number(vend?.id_usuario ?? row.id_vendedor ?? 0),
-      nombre_completo:
-        vend?.nombre_completo?.trim() ||
-        (row.registrado_por_nombre?.trim()
-          ? row.registrado_por_nombre.trim().toUpperCase()
-          : null) ||
-        'Vendedor sin asignar',
+      nombre_completo: vend?.nombre_completo?.trim() || '',
       codigo_vendedor:
         perfilVend?.codigo_vendedor ??
         (vend?.id_usuario
@@ -334,9 +338,113 @@ export function mapPedidoDespachoRow(
           : row.id_vendedor
             ? `VND-${row.id_vendedor}`
             : 'SIN-COD'),
+      username: vend?.username ?? null,
+      es_cuenta_compartida: Boolean(vend?.es_cuenta_compartida),
     },
     detalle_pedidos: detalles,
   };
+}
+
+interface QueryClientMinimal {
+  from: (table: string) => {
+    select: (cols: string) => {
+      in: (
+        col: string,
+        vals: number[]
+      ) => PromiseLike<{ data: unknown[] | null; error: unknown }>;
+    };
+  };
+  rpc?: (
+    fn: string,
+    args: Record<string, unknown>
+  ) => PromiseLike<{ data: unknown[] | null; error: unknown }>;
+}
+
+/**
+ * Resuelve explícitamente vendedores cuyo JOIN anidado retornó vacío por RLS
+ * o caché de esquema, intentando primero lectura directa en `usuarios` y
+ * luego el RPC `SECURITY DEFINER` `rpc_obtener_vendedores_pedido`.
+ */
+export async function completarVendedoresFaltantes<
+  T extends {
+    id_vendedor?: number | null;
+    vendedor?: VendedorRelationRaw | VendedorRelationRaw[] | null;
+  },
+>(rows: T[], dbClient: unknown, rpcClient?: unknown): Promise<T[]> {
+  const missingIds = Array.from(
+    new Set(
+      rows
+        .filter((r) => {
+          const v = normalizeRelation(r.vendedor);
+          return (
+            (!v || !v.nombre_completo?.trim()) &&
+            typeof r.id_vendedor === 'number' &&
+            r.id_vendedor > 0
+          );
+        })
+        .map((r) => Number(r.id_vendedor))
+    )
+  );
+
+  if (missingIds.length === 0) return rows;
+
+  const sellerMap = new Map<number, VendedorRelationRaw>();
+  const primary = dbClient as QueryClientMinimal;
+
+  const { data: directUsers } = await primary
+    .from('usuarios')
+    .select(
+      'id_usuario, nombre_completo, username, es_cuenta_compartida, perfil_vendedor(codigo_vendedor)'
+    )
+    .in('id_usuario', missingIds);
+
+  for (const s of (directUsers ?? []) as VendedorRelationRaw[]) {
+    if (s.nombre_completo?.trim()) {
+      sellerMap.set(Number(s.id_usuario), s);
+    }
+  }
+
+  const stillMissingIds = missingIds.filter((id) => !sellerMap.has(id));
+  const rpcRunner = (rpcClient ?? dbClient) as QueryClientMinimal;
+
+  if (stillMissingIds.length > 0 && typeof rpcRunner.rpc === 'function') {
+    const { data: rpcUsers } = await rpcRunner.rpc(
+      'rpc_obtener_vendedores_pedido',
+      { p_ids: stillMissingIds }
+    );
+    for (const u of (rpcUsers ?? []) as {
+      id_usuario: number;
+      nombre_completo: string;
+      username?: string | null;
+      es_cuenta_compartida?: boolean;
+      codigo_vendedor?: string | null;
+    }[]) {
+      if (u.nombre_completo?.trim()) {
+        sellerMap.set(Number(u.id_usuario), {
+          id_usuario: Number(u.id_usuario),
+          nombre_completo: u.nombre_completo,
+          username: u.username ?? null,
+          es_cuenta_compartida: Boolean(u.es_cuenta_compartida),
+          perfil_vendedor: u.codigo_vendedor
+            ? { codigo_vendedor: u.codigo_vendedor }
+            : null,
+        });
+      }
+    }
+  }
+
+  for (const r of rows) {
+    const existing = normalizeRelation(r.vendedor);
+    if (
+      (!existing || !existing.nombre_completo?.trim()) &&
+      r.id_vendedor &&
+      sellerMap.has(Number(r.id_vendedor))
+    ) {
+      r.vendedor = sellerMap.get(Number(r.id_vendedor)) ?? null;
+    }
+  }
+
+  return rows;
 }
 
 export function mapProductosCatalogoPesaje(

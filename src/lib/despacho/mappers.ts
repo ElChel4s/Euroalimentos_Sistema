@@ -295,7 +295,9 @@ export function mapPedidoDespachoRow(
     plazo_dias: Number(row.plazo_dias ?? 0),
     es_pedido_cortesia_pura: Boolean(row.es_pedido_cortesia_pura),
     observaciones: row.observaciones ?? null,
-    registrado_por_nombre: row.registrado_por_nombre?.trim() || null,
+    registrado_por_nombre: row.registrado_por_nombre?.trim()
+      ? row.registrado_por_nombre.trim().toUpperCase()
+      : null,
     fecha_preventa: row.fecha_preventa,
     cliente: {
       id_cliente: Number(cli?.id_cliente ?? 0),
@@ -321,7 +323,9 @@ export function mapPedidoDespachoRow(
       id_usuario: Number(vend?.id_usuario ?? row.id_vendedor ?? 0),
       nombre_completo:
         vend?.nombre_completo?.trim() ||
-        row.registrado_por_nombre?.trim() ||
+        (row.registrado_por_nombre?.trim()
+          ? row.registrado_por_nombre.trim().toUpperCase()
+          : null) ||
         'Vendedor sin asignar',
       codigo_vendedor:
         perfilVend?.codigo_vendedor ??

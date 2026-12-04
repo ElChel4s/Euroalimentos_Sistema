@@ -214,12 +214,14 @@ export async function registrarPreventaAction(
   }
 
   const registradoPorNombre = (input.registrado_por_nombre ?? '').trim();
-  if (usuario.es_cuenta_compartida && !registradoPorNombre) {
-    return {
-      ok: false,
-      error:
-        'Esta cuenta es compartida: debes indicar el nombre de quien registra el pedido.',
-    };
+  if (usuario.es_cuenta_compartida) {
+    const palabrasNombre = registradoPorNombre.split(/\s+/).filter(Boolean);
+    if (palabrasNombre.length < 2) {
+      return {
+        ok: false,
+        error: 'Ingresa nombre y apellido completos (mínimo 2 palabras)',
+      };
+    }
   }
 
   const observacionPreventa =

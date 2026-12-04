@@ -496,14 +496,19 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       return;
     }
 
-    if (esCuentaCompartida && !registradoPorNombre.trim()) {
-      setFeedbackBanner({
-        tipo: 'error',
-        mensaje:
-          'Ingrese el Nombre y Apellido de quien registra este pedido antes de confirmar la preventa.',
-      });
-      setPasoActivo('detalle');
-      return;
+    if (esCuentaCompartida) {
+      const palabrasNombre = registradoPorNombre
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      if (palabrasNombre.length < 2) {
+        setFeedbackBanner({
+          tipo: 'error',
+          mensaje: 'Ingresa nombre y apellido completos (mínimo 2 palabras)',
+        });
+        setPasoActivo('detalle');
+        return;
+      }
     }
 
     setFeedbackBanner(null);
@@ -1649,6 +1654,13 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                         placeholder="Ej. Juan Pérez"
                         className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-base font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#C8102E] focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/30"
                       />
+                      {registradoPorNombre.trim().length > 0 &&
+                        registradoPorNombre.trim().split(/\s+/).filter(Boolean)
+                          .length < 2 && (
+                          <p className="mt-1 text-[11px] font-extrabold text-[#C8102E]">
+                            Ingresa nombre y apellido completos (mínimo 2 palabras)
+                          </p>
+                        )}
                     </div>
                   )}
 

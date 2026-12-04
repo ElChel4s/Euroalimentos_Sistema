@@ -202,10 +202,37 @@ async function HistorialDespachosContent() {
 
   const rows = (data ?? []) as unknown as PedidoHistorialRowRaw[];
 
+  const missingSellerIds = Array.from(
+    new Set(
+      rows
+        .filter(
+          (r) =>
+            !normalizeRelation(r.vendedor) &&
+            typeof r.id_vendedor === 'number' &&
+            r.id_vendedor > 0
+        )
+        .map((r) => Number(r.id_vendedor))
+    )
+  );
+  const sellerFallbackMap = new Map<number, VendedorRelationRaw>();
+  if (missingSellerIds.length > 0) {
+    const { data: sellersData } = await dbClient
+      .from('usuarios')
+      .select('id_usuario, nombre_completo, perfil_vendedor(codigo_vendedor)')
+      .in('id_usuario', missingSellerIds);
+    for (const s of (sellersData ?? []) as unknown as VendedorRelationRaw[]) {
+      sellerFallbackMap.set(Number(s.id_usuario), s);
+    }
+  }
+
   const pedidosDespachados: PedidoHistorialDespachado[] = rows.map((row) => {
     const clienteRel = normalizeRelation(row.clientes);
     const zonaRel = normalizeRelation(clienteRel?.zonas_mercado);
-    const vendedorRel = normalizeRelation(row.vendedor);
+    const vendedorRel =
+      normalizeRelation(row.vendedor) ??
+      (row.id_vendedor
+        ? (sellerFallbackMap.get(Number(row.id_vendedor)) ?? null)
+        : null);
     const perfilVendedorRel = normalizeRelation(vendedorRel?.perfil_vendedor);
     const despachadorRel = normalizeRelation(row.despachador);
     const perfilDespachadorRel = normalizeRelation(

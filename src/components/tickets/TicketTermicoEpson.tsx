@@ -536,17 +536,6 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
                 Ref. #PED-{String(pedido.id_pedido).padStart(3, '0')} |{' '}
                 {formatearFechaHoraBolivia(fechaTicket)}
               </p>
-
-              <p
-                className={`ticket-meta mt-0.5 font-bold uppercase text-black ${
-                  es58mm ? 'text-[9.5px]' : 'text-[11px]'
-                }`}
-              >
-                Condición:{' '}
-                {pedido.tipo_venta === 'CREDITO'
-                  ? `CRÉDITO ${pedido.plazo_dias ?? 0} DÍAS`
-                  : 'CONTADO'}
-              </p>
             </header>
 
             <div className="ticket-divider my-2 border-b border-dashed border-black" />
@@ -568,10 +557,11 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
 
               <div className="ticket-info-line">
                 <span>Vendedor: </span>
-                <strong className="font-bold">
-                  {pedido.registrado_por_nombre?.trim() ||
-                    pedido.vendedor.nombre_completo ||
-                    'Vendedor sin asignar'}
+                <strong className="font-bold uppercase">
+                  {pedido.registrado_por_nombre?.trim()
+                    ? pedido.registrado_por_nombre.trim().toUpperCase()
+                    : pedido.vendedor.nombre_completo?.trim() ||
+                      'Vendedor sin asignar'}
                 </strong>
               </div>
 

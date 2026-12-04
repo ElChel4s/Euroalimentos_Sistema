@@ -39,9 +39,49 @@ async function DespachoContent() {
       .order('nombre_producto', { ascending: true }),
   ]);
 
-  const pedidosPendientes = (
+  const rawPedidos = (
     (pedidosRes.data ?? []) as unknown as PedidoDespachoRowRaw[]
-  ).map(mapPedidoDespachoRow);
+  );
+
+  const missingSellerIds = Array.from(
+    new Set(
+      rawPedidos
+        .filter((r) => {
+          const v = Array.isArray(r.vendedor) ? r.vendedor[0] : r.vendedor;
+          return !v && typeof r.id_vendedor === 'number' && r.id_vendedor > 0;
+        })
+        .map((r) => Number(r.id_vendedor))
+    )
+  );
+
+  if (missingSellerIds.length > 0) {
+    const { data: sellersData } = await dbClient
+      .from('usuarios')
+      .select('id_usuario, nombre_completo, perfil_vendedor(codigo_vendedor)')
+      .in('id_usuario', missingSellerIds);
+    const sellerMap = new Map<
+      number,
+      NonNullable<PedidoDespachoRowRaw['vendedor']>
+    >();
+    for (const s of (sellersData ?? []) as {
+      id_usuario: number;
+      nombre_completo: string;
+      perfil_vendedor:
+        | { codigo_vendedor: string }
+        | { codigo_vendedor: string }[]
+        | null;
+    }[]) {
+      sellerMap.set(Number(s.id_usuario), s);
+    }
+    for (const r of rawPedidos) {
+      const v = Array.isArray(r.vendedor) ? r.vendedor[0] : r.vendedor;
+      if (!v && r.id_vendedor && sellerMap.has(Number(r.id_vendedor))) {
+        r.vendedor = sellerMap.get(Number(r.id_vendedor)) ?? null;
+      }
+    }
+  }
+
+  const pedidosPendientes = rawPedidos.map(mapPedidoDespachoRow);
 
   const productosCatalogo = mapProductosCatalogoPesaje(
     (productosRes.data ?? []) as unknown as ProductoCatalogoRowRaw[]

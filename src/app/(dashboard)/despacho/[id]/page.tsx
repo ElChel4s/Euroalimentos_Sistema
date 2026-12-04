@@ -110,9 +110,23 @@ async function EstacionPesajeContent({ idParam }: { idParam: string }) {
     );
   }
 
-  const pedido = mapPedidoDespachoRow(
-    pedidoRes.data as unknown as PedidoDespachoRowRaw
-  );
+  const pedidoRaw = pedidoRes.data as unknown as PedidoDespachoRowRaw;
+  const vendRelCheck = Array.isArray(pedidoRaw.vendedor)
+    ? pedidoRaw.vendedor[0]
+    : pedidoRaw.vendedor;
+  if (!vendRelCheck && pedidoRaw.id_vendedor && pedidoRaw.id_vendedor > 0) {
+    const { data: sellerRow } = await dbClient
+      .from('usuarios')
+      .select('id_usuario, nombre_completo, perfil_vendedor(codigo_vendedor)')
+      .eq('id_usuario', pedidoRaw.id_vendedor)
+      .maybeSingle();
+    if (sellerRow) {
+      pedidoRaw.vendedor =
+        sellerRow as unknown as PedidoDespachoRowRaw['vendedor'];
+    }
+  }
+
+  const pedido = mapPedidoDespachoRow(pedidoRaw);
 
   if (pedido.estado === 'DESPACHADO') {
     redirect(`/despacho/imprimir/${pedido.id_pedido}`);

@@ -258,10 +258,24 @@ async function ImprimirTicketContent({
   const row = data as unknown as PedidoTicketRowRaw;
   const cli = normalizeRelation(row.clientes);
   const zona = normalizeRelation(cli?.zonas_mercado);
-  const vend = normalizeRelation(row.vendedor);
+  let vend = normalizeRelation(row.vendedor);
+  if (!vend && row.id_vendedor && row.id_vendedor > 0) {
+    const { data: sellerFallback } = await dbClient
+      .from('usuarios')
+      .select('id_usuario, nombre_completo, perfil_vendedor(codigo_vendedor)')
+      .eq('id_usuario', row.id_vendedor)
+      .maybeSingle();
+    if (sellerFallback) {
+      vend = sellerFallback as unknown as VendedorRelationRaw;
+    }
+  }
   const perfilVend = normalizeRelation(vend?.perfil_vendedor);
   const desp = normalizeRelation(row.despachador);
   const perfilDesp = normalizeRelation(desp?.perfil_despachador);
+
+  const registradoPorMayus = row.registrado_por_nombre?.trim()
+    ? row.registrado_por_nombre.trim().toUpperCase()
+    : null;
 
   const pedido: PedidoTicketTermico = {
     id_pedido: Number(row.id_pedido),
@@ -280,7 +294,7 @@ async function ImprimirTicketContent({
     fecha_preventa: row.fecha_preventa,
     fecha_despacho: row.fecha_despacho ?? null,
     observaciones: row.observaciones ?? null,
-    registrado_por_nombre: row.registrado_por_nombre?.trim() || null,
+    registrado_por_nombre: registradoPorMayus,
     cliente: {
       codigo_cliente_sac: cli?.codigo_cliente_sac ?? 'SIN-SAC',
       nombre_comercial: cli?.nombre_comercial ?? 'Cliente sin nombre',
@@ -300,7 +314,7 @@ async function ImprimirTicketContent({
             ? `VND-${row.id_vendedor}`
             : 'SIN-COD'),
       nombre_completo:
-        row.registrado_por_nombre?.trim() ||
+        registradoPorMayus ||
         vend?.nombre_completo?.trim() ||
         'Vendedor sin asignar',
     },

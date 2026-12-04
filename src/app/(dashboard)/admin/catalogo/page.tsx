@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import {
   listarUsuariosAdminAction,
+  type CategoriaProductoAdminRow,
   type ClienteSacAdminRow,
   type ProductoCatalogoAdminRow,
   type ZonaMercadoAdminRow,
@@ -9,6 +10,10 @@ import {
 import { CatalogoAdminClient } from '@/components/admin/CatalogoAdminClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
 import { requireRolesUsuario } from '@/lib/auth/session';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
   FormatoProductoEnum,
@@ -16,9 +21,14 @@ import type {
   UnidadMedidaEnum,
 } from '@/types/database.types';
 
+interface ProductoCategoriaQueryRaw {
+  id_categoria: number;
+}
+
 interface ProductoQueryRaw {
   id_producto: number;
   codigo_sku: string;
+  id_categoria: number;
   nombre_producto: string;
   formato: FormatoProductoEnum;
   unidad_medida?: UnidadMedidaEnum | (string & {});
@@ -29,6 +39,12 @@ interface ProductoQueryRaw {
   stock_fisico_kilos: number;
   stock_disponible_kilos: number | null;
   activo: boolean;
+  producto_categorias?: ProductoCategoriaQueryRaw[] | null;
+}
+
+interface CategoriaQueryRaw {
+  id_categoria: number;
+  nombre_categoria: string;
 }
 
 interface ZonaQueryRaw {
@@ -60,29 +76,38 @@ async function AdminCatalogoContent() {
   const usuario = await requireRolesUsuario(['ADMINISTRADOR']);
 
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
 
-  const [productosRes, usuariosRes, zonasRes, clientesRes] = await Promise.all([
-    supabase
-      .from('productos')
-      .select(
-        'id_producto, codigo_sku, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, costo_unitario_bs, stock_minimo_alerta, stock_fisico_kilos, stock_disponible_kilos, activo'
-      )
-      .order('id_producto', { ascending: true }),
-    listarUsuariosAdminAction(),
-    supabase
-      .from('zonas_mercado')
-      .select('id_zona, nombre_zona, ciudad, activo')
-      .order('nombre_zona', { ascending: true }),
-    supabase
-      .from('clientes')
-      .select(
-        'id_cliente, codigo_cliente_sac, nombre_comercial, razon_social, nit_ci, telefono, direccion, id_zona, localidad, forma_pago_habitual, plazo_dias, limite_credito_bs, regla_cortesia_habitual, observaciones, activo'
-      )
-      .order('id_cliente', { ascending: false }),
-  ]);
+  const [productosRes, categoriasRes, usuariosRes, zonasRes, clientesRes] =
+    await Promise.all([
+      dbClient
+        .from('productos')
+        .select(
+          'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, costo_unitario_bs, stock_minimo_alerta, stock_fisico_kilos, stock_disponible_kilos, activo, producto_categorias(id_categoria)'
+        )
+        .order('id_producto', { ascending: true }),
+      dbClient
+        .from('categorias_producto')
+        .select('id_categoria, nombre_categoria')
+        .order('nombre_categoria', { ascending: true }),
+      listarUsuariosAdminAction(),
+      dbClient
+        .from('zonas_mercado')
+        .select('id_zona, nombre_zona, ciudad, activo')
+        .order('nombre_zona', { ascending: true }),
+      dbClient
+        .from('clientes')
+        .select(
+          'id_cliente, codigo_cliente_sac, nombre_comercial, razon_social, nit_ci, telefono, direccion, id_zona, localidad, forma_pago_habitual, plazo_dias, limite_credito_bs, regla_cortesia_habitual, observaciones, activo'
+        )
+        .order('id_cliente', { ascending: false }),
+    ]);
 
   const primerError =
     productosRes.error?.message ??
+    categoriasRes.error?.message ??
     (!usuariosRes.ok ? usuariosRes.error : undefined) ??
     zonasRes.error?.message ??
     clientesRes.error?.message;
@@ -104,22 +129,56 @@ async function AdminCatalogoContent() {
     );
   }
 
+  const categorias: CategoriaProductoAdminRow[] = (
+    (categoriasRes.data ?? []) as CategoriaQueryRaw[]
+  ).map((c) => ({
+    id_categoria: Number(c.id_categoria),
+    nombre_categoria: String(c.nombre_categoria ?? ''),
+  }));
+
+  const categoriaNombreMap = new Map<number, string>();
+  for (const cat of categorias) {
+    categoriaNombreMap.set(cat.id_categoria, cat.nombre_categoria);
+  }
+
   const productos: ProductoCatalogoAdminRow[] = (
     (productosRes.data ?? []) as ProductoQueryRaw[]
-  ).map((p) => ({
-    id_producto: p.id_producto,
-    codigo_sku: p.codigo_sku,
-    nombre_producto: p.nombre_producto,
-    formato: p.formato === 'VACIO' ? 'VACIO' : 'GRANEL',
-    precio_kilo_bs: Number(p.precio_kilo_bs ?? 0),
-    unidad_medida: p.unidad_medida ?? 'KILO',
-    peso_unidad_kilos: Number(p.peso_unidad_kilos ?? 1),
-    costo_unitario_bs: Number(p.costo_unitario_bs ?? 0),
-    stock_minimo_alerta: Number(p.stock_minimo_alerta ?? 10),
-    stock_fisico_kilos: Number(p.stock_fisico_kilos ?? 0),
-    stock_disponible_kilos: Number(p.stock_disponible_kilos ?? 0),
-    activo: Boolean(p.activo),
-  }));
+  ).map((p) => {
+    const puenteIds = Array.from(
+      new Set(
+        (p.producto_categorias ?? [])
+          .map((pc) => Number(pc.id_categoria))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      )
+    );
+    const categoriasIds =
+      puenteIds.length > 0
+        ? puenteIds
+        : p.id_categoria > 0
+          ? [Number(p.id_categoria)]
+          : [];
+    const categoriasNombres = categoriasIds
+      .map((id) => categoriaNombreMap.get(id))
+      .filter((n): n is string => Boolean(n));
+
+    return {
+      id_producto: p.id_producto,
+      codigo_sku: p.codigo_sku,
+      id_categoria: Number(p.id_categoria ?? categoriasIds[0] ?? 0),
+      categorias_ids: categoriasIds,
+      categorias_nombres: categoriasNombres,
+      nombre_producto: p.nombre_producto,
+      formato: p.formato === 'VACIO' ? 'VACIO' : 'GRANEL',
+      precio_kilo_bs: Number(p.precio_kilo_bs ?? 0),
+      unidad_medida: p.unidad_medida ?? 'KILO',
+      peso_unidad_kilos: Number(p.peso_unidad_kilos ?? 1),
+      costo_unitario_bs: Number(p.costo_unitario_bs ?? 0),
+      stock_minimo_alerta: Number(p.stock_minimo_alerta ?? 10),
+      stock_fisico_kilos: Number(p.stock_fisico_kilos ?? 0),
+      stock_disponible_kilos: Number(p.stock_disponible_kilos ?? 0),
+      activo: Boolean(p.activo),
+    };
+  });
 
   const zonas: ZonaMercadoAdminRow[] = (
     (zonasRes.data ?? []) as ZonaQueryRaw[]
@@ -154,6 +213,7 @@ async function AdminCatalogoContent() {
   return (
     <CatalogoAdminClient
       productosIniciales={productos}
+      categoriasIniciales={categorias}
       usuariosIniciales={usuariosRes.usuarios}
       zonasIniciales={zonas}
       clientesIniciales={clientes}

@@ -213,20 +213,42 @@ export const AdminNuevoPedidoClient: React.FC<AdminNuevoPedidoClientProps> = ({
     [clientesFiltrados, limiteClientesVisibles]
   );
 
+  const categoriasDisponibles = useMemo(() => {
+    const idsEnProductos = new Set<number>();
+    for (const p of productos) {
+      const ids =
+        p.categorias_ids && p.categorias_ids.length > 0
+          ? p.categorias_ids
+          : [p.id_categoria];
+      for (const id of ids) {
+        if (id > 0) idsEnProductos.add(id);
+      }
+    }
+    return categorias.filter((cat) => idsEnProductos.has(cat.id_categoria));
+  }, [categorias, productos]);
+
   const productosFiltrados = useMemo(() => {
     const q = normalizarTextoBusqueda(busquedaProducto);
     return productos.filter((p) => {
       const cumpleFormato =
         filtroFormato === 'TODOS' || p.formato === filtroFormato;
+      const catIds =
+        p.categorias_ids && p.categorias_ids.length > 0
+          ? p.categorias_ids
+          : [p.id_categoria];
       const cumpleCategoria =
-        filtroCategoria === 'TODAS' || p.id_categoria === filtroCategoria;
+        filtroCategoria === 'TODAS' || catIds.includes(filtroCategoria);
+      const nombresCategorias =
+        p.categorias_nombres && p.categorias_nombres.length > 0
+          ? p.categorias_nombres
+          : p.categorias_producto?.nombre_categoria
+            ? [p.categorias_producto.nombre_categoria]
+            : [];
       const cumpleTexto =
         !q ||
         normalizarTextoBusqueda(p.nombre_producto).includes(q) ||
         normalizarTextoBusqueda(p.codigo_sku).includes(q) ||
-        normalizarTextoBusqueda(
-          p.categorias_producto?.nombre_categoria
-        ).includes(q);
+        nombresCategorias.some((n) => normalizarTextoBusqueda(n).includes(q));
       return cumpleFormato && cumpleCategoria && cumpleTexto;
     });
   }, [productos, filtroFormato, filtroCategoria, busquedaProducto]);
@@ -896,7 +918,7 @@ export const AdminNuevoPedidoClient: React.FC<AdminNuevoPedidoClientProps> = ({
                     )}
                   </div>
 
-                  {categorias.length > 0 && (
+                  {categoriasDisponibles.length > 0 && (
                     <div className="flex gap-1.5 overflow-x-auto pb-1">
                       <button
                         type="button"
@@ -909,7 +931,7 @@ export const AdminNuevoPedidoClient: React.FC<AdminNuevoPedidoClientProps> = ({
                       >
                         Todas
                       </button>
-                      {categorias.map((cat) => (
+                      {categoriasDisponibles.map((cat) => (
                         <button
                           key={cat.id_categoria}
                           type="button"
@@ -970,6 +992,20 @@ export const AdminNuevoPedidoClient: React.FC<AdminNuevoPedidoClientProps> = ({
                                 {pesoUnidad.toFixed(3)} kg/u
                               </span>
                             )}
+                            {(producto.categorias_nombres &&
+                            producto.categorias_nombres.length > 0
+                              ? producto.categorias_nombres
+                              : producto.categorias_producto?.nombre_categoria
+                                ? [producto.categorias_producto.nombre_categoria]
+                                : []
+                            ).map((catNombre) => (
+                              <span
+                                key={catNombre}
+                                className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600"
+                              >
+                                {catNombre}
+                              </span>
+                            ))}
                           </div>
                           <span className="font-mono text-sm font-extrabold tabular-nums text-slate-900">
                             {esUnidad

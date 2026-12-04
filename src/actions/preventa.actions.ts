@@ -24,6 +24,8 @@ export interface ProductoPreventaItem {
   id_producto: number;
   codigo_sku: string;
   id_categoria: number;
+  categorias_ids?: number[];
+  categorias_nombres?: string[];
   nombre_producto: string;
   formato: FormatoProductoEnum;
   unidad_medida?: UnidadMedidaEnum | (string & {});

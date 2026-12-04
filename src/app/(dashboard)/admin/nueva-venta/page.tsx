@@ -46,6 +46,10 @@ interface CategoriaRelationRaw {
   nombre_categoria: string;
 }
 
+interface ProductoCategoriaRelationRaw {
+  id_categoria: number;
+}
+
 interface ProductoRowRaw {
   id_producto: number;
   codigo_sku: string;
@@ -58,6 +62,7 @@ interface ProductoRowRaw {
   precio_kilo_bs: number;
   stock_disponible_kilos: number | null;
   categorias_producto: CategoriaRelationRaw | CategoriaRelationRaw[] | null;
+  producto_categorias: ProductoCategoriaRelationRaw[] | null;
 }
 
 function normalizeRelation<T>(value: T | T[] | null | undefined): T | null {
@@ -90,7 +95,7 @@ async function AdminNuevoPedidoContent() {
       dbClient
         .from('productos')
         .select(
-          'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, stock_minimo_alerta, precio_kilo_bs, stock_disponible_kilos, categorias_producto(nombre_categoria)'
+          'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, stock_minimo_alerta, precio_kilo_bs, stock_disponible_kilos, categorias_producto(nombre_categoria), producto_categorias(id_categoria)'
         )
         .eq('activo', true)
         .order('nombre_producto', { ascending: true }),
@@ -137,15 +142,55 @@ async function AdminNuevoPedidoContent() {
     nombre_zona: z.nombre_zona,
   }));
 
+  const categoriasMap = new Map<number, string>();
+  const allCategorias: CategoriaPreventaItem[] = (
+    (categoriasRes.data ?? []) as unknown as CategoriaPreventaItem[]
+  ).map((cat) => {
+    const idCat = Number(cat.id_categoria);
+    categoriasMap.set(idCat, cat.nombre_categoria);
+    return {
+      id_categoria: idCat,
+      nombre_categoria: cat.nombre_categoria,
+    };
+  });
+
+  const categoriasEnPuenteSet = new Set<number>();
+
   const productos: ProductoPreventaItem[] = (
     (productosRes.data ?? []) as unknown as ProductoRowRaw[]
   ).map((p) => {
     const catRel = normalizeRelation(p.categorias_producto);
     const stockDisponible = Number(p.stock_disponible_kilos ?? 0);
+    const puenteIds = Array.from(
+      new Set(
+        (p.producto_categorias ?? [])
+          .map((pc) => Number(pc.id_categoria))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      )
+    );
+    for (const idCat of puenteIds) {
+      categoriasEnPuenteSet.add(idCat);
+    }
+    const categoriasIds =
+      puenteIds.length > 0
+        ? puenteIds
+        : p.id_categoria > 0
+          ? [Number(p.id_categoria)]
+          : [];
+    const categoriasNombres = categoriasIds
+      .map(
+        (id) =>
+          categoriasMap.get(id) ??
+          (id === Number(p.id_categoria) ? catRel?.nombre_categoria : undefined)
+      )
+      .filter((n): n is string => Boolean(n && n.trim()));
+
     return {
       id_producto: p.id_producto,
       codigo_sku: p.codigo_sku,
       id_categoria: p.id_categoria,
+      categorias_ids: categoriasIds,
+      categorias_nombres: categoriasNombres,
       nombre_producto: p.nombre_producto,
       formato: p.formato,
       unidad_medida: p.unidad_medida ?? 'KILO',
@@ -160,12 +205,16 @@ async function AdminNuevoPedidoContent() {
     };
   });
 
-  const categorias: CategoriaPreventaItem[] = (
-    (categoriasRes.data ?? []) as unknown as CategoriaPreventaItem[]
-  ).map((cat) => ({
-    id_categoria: cat.id_categoria,
-    nombre_categoria: cat.nombre_categoria,
-  }));
+  const categorias: CategoriaPreventaItem[] =
+    categoriasEnPuenteSet.size > 0
+      ? allCategorias.filter((cat) =>
+          categoriasEnPuenteSet.has(cat.id_categoria)
+        )
+      : allCategorias.filter((cat) =>
+          productos.some((p) =>
+            (p.categorias_ids ?? []).includes(cat.id_categoria)
+          )
+        );
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-3">

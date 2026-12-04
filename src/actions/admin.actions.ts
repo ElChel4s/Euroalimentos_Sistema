@@ -349,11 +349,17 @@ export async function editarPedidoAdminAction(
 
 export type FormatoChorizoInput = 'GRANEL' | 'VACIO';
 
+export interface CategoriaProductoAdminRow {
+  id_categoria: number;
+  nombre_categoria: string;
+}
+
 export interface GuardarProductoInput {
   id_producto?: number;
   codigo_sku: string;
   nombre_producto: string;
   formato: FormatoChorizoInput;
+  categorias_ids?: number[];
   precio_kilo_bs: number;
   unidad_medida?: UnidadMedidaEnum | (string & {});
   peso_unidad_kilos?: number;
@@ -365,6 +371,9 @@ export interface GuardarProductoInput {
 export interface ProductoCatalogoAdminRow {
   id_producto: number;
   codigo_sku: string;
+  id_categoria?: number;
+  categorias_ids?: number[];
+  categorias_nombres?: string[];
   nombre_producto: string;
   formato: FormatoChorizoInput;
   precio_kilo_bs: number;
@@ -462,12 +471,47 @@ export async function guardarProductoAction(
     };
   }
 
+  const categoriasIdsInput = Array.isArray(input.categorias_ids)
+    ? Array.from(
+        new Set(
+          input.categorias_ids
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0)
+        )
+      )
+    : undefined;
+
+  if (categoriasIdsInput !== undefined && categoriasIdsInput.length === 0) {
+    return {
+      ok: false,
+      error: 'Debes seleccionar al menos una categoría para el producto.',
+    };
+  }
+
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv() ? createAdminClient() : supabase;
   const PRODUCTO_SELECT =
-    'id_producto, codigo_sku, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, costo_unitario_bs, stock_minimo_alerta, stock_fisico_kilos, stock_disponible_kilos, activo';
+    'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, costo_unitario_bs, stock_minimo_alerta, stock_fisico_kilos, stock_disponible_kilos, activo';
+
+  const resolverNombresCategorias = async (
+    ids: number[]
+  ): Promise<string[]> => {
+    if (ids.length === 0) return [];
+    const { data: catsRows } = await dbClient
+      .from('categorias_producto')
+      .select('id_categoria, nombre_categoria')
+      .in('id_categoria', ids);
+    const map = new Map<number, string>();
+    for (const c of (catsRows ?? []) as {
+      id_categoria: number;
+      nombre_categoria: string;
+    }[]) {
+      map.set(Number(c.id_categoria), String(c.nombre_categoria ?? ''));
+    }
+    return ids.map((id) => map.get(id)).filter((n): n is string => Boolean(n));
+  };
 
   if (input.id_producto && input.id_producto > 0) {
-    const dbClient = hasSupabaseAdminEnv() ? createAdminClient() : supabase;
     const { data: prevProd } = await dbClient
       .from('productos')
       .select('precio_kilo_bs')
@@ -483,6 +527,7 @@ export async function guardarProductoAction(
       codigo_sku: string;
       nombre_producto: string;
       formato: FormatoChorizoInput;
+      id_categoria?: number;
       precio_kilo_bs: number;
       activo: boolean;
       unidad_medida?: string;
@@ -497,6 +542,9 @@ export async function guardarProductoAction(
       activo: Boolean(input.activo),
     };
 
+    if (categoriasIdsInput && categoriasIdsInput.length > 0) {
+      updatePayload.id_categoria = categoriasIdsInput[0];
+    }
     if (unidadMedidaNormalizada !== undefined) {
       updatePayload.unidad_medida = unidadMedidaNormalizada;
     }
@@ -510,7 +558,7 @@ export async function guardarProductoAction(
       updatePayload.stock_minimo_alerta = stockMinimoNormalizado;
     }
 
-    const { data, error } = await supabase
+    const { data, error } = await dbClient
       .from('productos')
       .update(updatePayload)
       .eq('id_producto', input.id_producto)
@@ -524,6 +572,52 @@ export async function guardarProductoAction(
           error?.message || 'No se pudo actualizar la variedad en el catálogo.',
       };
     }
+
+    let categoriasIdsFinales: number[] = [];
+    if (categoriasIdsInput && categoriasIdsInput.length > 0) {
+      await dbClient
+        .from('producto_categorias')
+        .delete()
+        .eq('id_producto', input.id_producto);
+      const { error: bridgeErr } = await dbClient
+        .from('producto_categorias')
+        .insert(
+          categoriasIdsInput.map((id_categoria) => ({
+            id_producto: input.id_producto!,
+            id_categoria,
+          }))
+        );
+      if (bridgeErr) {
+        return {
+          ok: false,
+          error:
+            bridgeErr.message ||
+            'Producto actualizado, pero falló al sincronizar producto_categorias.',
+        };
+      }
+      categoriasIdsFinales = categoriasIdsInput;
+    } else {
+      const { data: bridgeRows } = await dbClient
+        .from('producto_categorias')
+        .select('id_categoria')
+        .eq('id_producto', input.id_producto);
+      const puente = Array.from(
+        new Set(
+          ((bridgeRows ?? []) as { id_categoria: number }[])
+            .map((r) => Number(r.id_categoria))
+            .filter((id) => id > 0)
+        )
+      );
+      categoriasIdsFinales =
+        puente.length > 0
+          ? puente
+          : data.id_categoria
+            ? [Number(data.id_categoria)]
+            : [];
+    }
+
+    const categoriasNombresFinales =
+      await resolverNombresCategorias(categoriasIdsFinales);
 
     if (
       precioAnterior !== null &&
@@ -557,6 +651,9 @@ export async function guardarProductoAction(
       producto: {
         id_producto: Number(data.id_producto),
         codigo_sku: data.codigo_sku,
+        id_categoria: Number(data.id_categoria),
+        categorias_ids: categoriasIdsFinales,
+        categorias_nombres: categoriasNombresFinales,
         nombre_producto: data.nombre_producto,
         formato: data.formato === 'VACIO' ? 'VACIO' : 'GRANEL',
         precio_kilo_bs: Number(data.precio_kilo_bs ?? 0),
@@ -571,39 +668,44 @@ export async function guardarProductoAction(
     };
   }
 
-  // Creación: obtener primera categoría existente o crear categoría base 'Chorizos'
-  let idCategoria = 0;
-  const { data: catExistente } = await supabase
-    .from('categorias_producto')
-    .select('id_categoria')
-    .order('id_categoria', { ascending: true })
-    .limit(1)
-    .maybeSingle();
+  // Creación: usar primera categoría seleccionada o categoría base
+  let categoriasParaCrear = categoriasIdsInput ?? [];
+  let idCategoria = categoriasParaCrear[0] ?? 0;
 
-  if (catExistente?.id_categoria) {
-    idCategoria = Number(catExistente.id_categoria);
-  } else {
-    const { data: nuevaCat, error: catErr } = await supabase
+  if (idCategoria <= 0) {
+    const { data: catExistente } = await dbClient
       .from('categorias_producto')
-      .insert({
-        nombre_categoria: 'Chorizos',
-        descripcion: 'Categoría base de chorizos EUROALIMENTOS SRL',
-      })
       .select('id_categoria')
+      .order('id_categoria', { ascending: true })
+      .limit(1)
       .maybeSingle();
 
-    if (catErr || !nuevaCat?.id_categoria) {
-      return {
-        ok: false,
-        error:
-          catErr?.message ||
-          'No se pudo asignar una categoría base al nuevo producto.',
-      };
+    if (catExistente?.id_categoria) {
+      idCategoria = Number(catExistente.id_categoria);
+    } else {
+      const { data: nuevaCat, error: catErr } = await dbClient
+        .from('categorias_producto')
+        .insert({
+          nombre_categoria: 'Chorizos',
+          descripcion: 'Categoría base de chorizos EUROALIMENTOS SRL',
+        })
+        .select('id_categoria')
+        .maybeSingle();
+
+      if (catErr || !nuevaCat?.id_categoria) {
+        return {
+          ok: false,
+          error:
+            catErr?.message ||
+            'No se pudo asignar una categoría base al nuevo producto.',
+        };
+      }
+      idCategoria = Number(nuevaCat.id_categoria);
     }
-    idCategoria = Number(nuevaCat.id_categoria);
+    categoriasParaCrear = [idCategoria];
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await dbClient
     .from('productos')
     .insert({
       codigo_sku: codigoSku,
@@ -629,7 +731,20 @@ export async function guardarProductoAction(
     };
   }
 
+  const nuevoIdProd = Number(data.id_producto);
+  if (categoriasParaCrear.length > 0) {
+    await dbClient.from('producto_categorias').insert(
+      categoriasParaCrear.map((id_categoria) => ({
+        id_producto: nuevoIdProd,
+        id_categoria,
+      }))
+    );
+  }
+  const categoriasNombresCreacion =
+    await resolverNombresCategorias(categoriasParaCrear);
+
   revalidatePath('/admin/catalogo');
+  revalidatePath('/admin/nueva-venta');
   revalidatePath('/vendedor/nueva-venta');
   revalidatePath('/produccion/lotes');
   revalidatePath('/produccion/transformacion');
@@ -637,8 +752,11 @@ export async function guardarProductoAction(
   return {
     ok: true,
     producto: {
-      id_producto: Number(data.id_producto),
+      id_producto: nuevoIdProd,
       codigo_sku: data.codigo_sku,
+      id_categoria: Number(data.id_categoria),
+      categorias_ids: categoriasParaCrear,
+      categorias_nombres: categoriasNombresCreacion,
       nombre_producto: data.nombre_producto,
       formato: data.formato === 'VACIO' ? 'VACIO' : 'GRANEL',
       precio_kilo_bs: Number(data.precio_kilo_bs ?? 0),

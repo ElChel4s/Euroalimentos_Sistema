@@ -412,3 +412,9 @@ export interface HistorialPrecioProducto {
   motivo: string | null;
   fecha_registro: string;
 }
+
+/** `public.producto_categorias` */
+export interface ProductoCategoria {
+  id_producto: number;
+  id_categoria: number;
+}

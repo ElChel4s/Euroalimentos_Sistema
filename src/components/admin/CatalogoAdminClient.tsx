@@ -34,6 +34,7 @@ import {
   toggleClienteActivoAction,
   toggleProductoActivoAction,
   toggleUsuarioActivoAction,
+  type CategoriaProductoAdminRow,
   type ClienteSacAdminRow,
   type FormatoChorizoInput,
   type HistorialPrecioProductoAdminRow,
@@ -51,6 +52,7 @@ export type FiltroEstado = 'TODOS' | 'ACTIVOS' | 'INACTIVOS';
 
 export interface CatalogoAdminClientProps {
   productosIniciales: ProductoCatalogoAdminRow[];
+  categoriasIniciales: CategoriaProductoAdminRow[];
   usuariosIniciales: UsuarioSistemaAdminRow[];
   zonasIniciales: ZonaMercadoAdminRow[];
   clientesIniciales: ClienteSacAdminRow[];
@@ -205,6 +207,7 @@ function PaginationBar({
 
 export function CatalogoAdminClient({
   productosIniciales,
+  categoriasIniciales,
   usuariosIniciales,
   zonasIniciales,
   clientesIniciales,
@@ -257,6 +260,7 @@ export function CatalogoAdminClient({
     codigo_sku: string;
     nombre_producto: string;
     formato: FormatoChorizoInput;
+    categorias_ids: number[];
     unidad_medida: UnidadMedidaEnum;
     peso_unidad_kilos: string;
     costo_unitario_bs: string;
@@ -267,6 +271,9 @@ export function CatalogoAdminClient({
     codigo_sku: '',
     nombre_producto: '',
     formato: 'GRANEL',
+    categorias_ids: categoriasIniciales[0]
+      ? [categoriasIniciales[0].id_categoria]
+      : [],
     unidad_medida: 'KILO',
     peso_unidad_kilos: '1.000',
     costo_unitario_bs: '0.00',
@@ -485,6 +492,9 @@ export function CatalogoAdminClient({
       codigo_sku: '',
       nombre_producto: '',
       formato: 'GRANEL',
+      categorias_ids: categoriasIniciales[0]
+        ? [categoriasIniciales[0].id_categoria]
+        : [],
       unidad_medida: 'KILO',
       peso_unidad_kilos: '1.000',
       costo_unitario_bs: '0.00',
@@ -497,10 +507,19 @@ export function CatalogoAdminClient({
 
   const abrirModalEditarChorizo = (prod: ProductoCatalogoAdminRow) => {
     setProdEditando(prod);
+    const catsActuales =
+      prod.categorias_ids && prod.categorias_ids.length > 0
+        ? prod.categorias_ids
+        : prod.id_categoria && prod.id_categoria > 0
+          ? [prod.id_categoria]
+          : categoriasIniciales[0]
+            ? [categoriasIniciales[0].id_categoria]
+            : [];
     setFormProd({
       codigo_sku: prod.codigo_sku,
       nombre_producto: prod.nombre_producto,
       formato: prod.formato,
+      categorias_ids: catsActuales,
       unidad_medida:
         String(prod.unidad_medida ?? 'KILO').toUpperCase() === 'UNIDAD'
           ? 'UNIDAD'
@@ -512,6 +531,16 @@ export function CatalogoAdminClient({
       activo: prod.activo,
     });
     setModalProdAbierto(true);
+  };
+
+  const toggleCategoriaFormProd = (idCategoria: number) => {
+    setFormProd((prev) => {
+      const existe = prev.categorias_ids.includes(idCategoria);
+      const next = existe
+        ? prev.categorias_ids.filter((id) => id !== idCategoria)
+        : [...prev.categorias_ids, idCategoria];
+      return { ...prev, categorias_ids: next };
+    });
   };
 
   const guardarChorizoSubmit = async (e: React.FormEvent) => {
@@ -549,6 +578,14 @@ export function CatalogoAdminClient({
       return;
     }
 
+    if (formProd.categorias_ids.length === 0) {
+      notificar(
+        'Selecciona al menos una categoría para el producto.',
+        'warn'
+      );
+      return;
+    }
+
     setGuardandoGlobal(true);
     try {
       const res = await guardarProductoAction({
@@ -556,6 +593,7 @@ export function CatalogoAdminClient({
         codigo_sku: formProd.codigo_sku.trim().toUpperCase(),
         nombre_producto: formProd.nombre_producto.trim(),
         formato: formProd.formato,
+        categorias_ids: formProd.categorias_ids,
         unidad_medida: formProd.unidad_medida,
         peso_unidad_kilos: Number(pesoUnidadNum.toFixed(3)),
         costo_unitario_bs: Number(costoNum.toFixed(5)),
@@ -1349,6 +1387,14 @@ export function CatalogoAdminClient({
                             <span className="tabular-nums text-slate-500">
                               Peso unid.: {pesoUnidad.toFixed(3)} kg
                             </span>
+                            {(prod.categorias_nombres ?? []).map((catNombre) => (
+                              <span
+                                key={catNombre}
+                                className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900"
+                              >
+                                {catNombre}
+                              </span>
+                            ))}
                           </div>
                         </td>
 
@@ -2388,6 +2434,69 @@ export function CatalogoAdminClient({
                   placeholder="Ej: Chorizo Parrillero Tradicional (Al Vacío)"
                   className="min-h-[48px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 px-3.5 text-base font-semibold text-slate-900 shadow-inner focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
                 />
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="font-mono text-xs font-bold uppercase text-slate-700">
+                    Categorías del Producto * (Multi-selección)
+                  </label>
+                  <span className="font-mono text-[11px] font-bold text-slate-500">
+                    {formProd.categorias_ids.length} seleccionada(s)
+                  </span>
+                </div>
+                {categoriasIniciales.length === 0 ? (
+                  <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                    No existen categorías registradas en categorias_producto.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {categoriasIniciales.map((cat) => {
+                      const seleccionada = formProd.categorias_ids.includes(
+                        cat.id_categoria
+                      );
+                      const esPrincipal =
+                        formProd.categorias_ids[0] === cat.id_categoria;
+                      return (
+                        <button
+                          key={cat.id_categoria}
+                          type="button"
+                          onClick={() =>
+                            toggleCategoriaFormProd(cat.id_categoria)
+                          }
+                          aria-pressed={seleccionada}
+                          className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border-2 px-3 py-2 text-left text-xs font-bold transition ${
+                            seleccionada
+                              ? 'border-[#C8102E] bg-red-50/70 text-slate-950'
+                              : 'border-slate-200 bg-slate-50/60 text-slate-600 hover:border-slate-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            <span
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                seleccionada
+                                  ? 'border-[#C8102E] bg-[#C8102E] text-white'
+                                  : 'border-slate-300 bg-white'
+                              }`}
+                            >
+                              {seleccionada && (
+                                <Check className="h-3 w-3" strokeWidth={3} />
+                              )}
+                            </span>
+                            <span className="truncate">
+                              {cat.nombre_categoria}
+                            </span>
+                          </span>
+                          {esPrincipal && (
+                            <span className="shrink-0 rounded bg-[#FFCD00] px-1.5 py-0.5 font-mono text-[9px] font-black uppercase text-slate-950">
+                              Principal
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>

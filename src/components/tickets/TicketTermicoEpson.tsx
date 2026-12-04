@@ -264,23 +264,30 @@ function ejecutarImpresionIframe(anchoPapelMm: AnchoPapelTermico): boolean {
     }
     .ticket-legend {
       margin-top: 3px;
+      color: #000000;
       font-size: ${es58 ? '8.5px' : '10px'};
       font-weight: 900;
       text-transform: uppercase;
     }
     .ticket-verse {
       margin-top: 6px;
-      font-size: ${es58 ? '9px' : '10.5px'};
+      color: #000000;
+      font-size: ${es58 ? '10px' : '11.5px'};
       line-height: 1.35;
-      font-style: italic;
+      font-style: normal;
+      font-weight: 700;
       word-break: normal;
       overflow-wrap: break-word;
     }
     .ticket-verse-ref {
       margin-top: 3px;
-      font-size: ${es58 ? '9.5px' : '11px'};
+      color: #000000;
+      font-size: ${es58 ? '10.5px' : '12px'};
+      font-style: normal;
       font-weight: 800;
     }
+    .not-italic { font-style: normal; }
+    .text-black { color: #000000; }
     .font-bold { font-weight: 700; }
     .font-extrabold { font-weight: 800; }
     .font-semibold { font-weight: 600; }
@@ -695,25 +702,25 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
             )}
 
             {/* 5. PIE DEL COMPROBANTE INTERNO */}
-            <footer className="ticket-footer mt-1 pb-2 text-center">
+            <footer className="ticket-footer mt-1 pb-2 text-center text-black">
               <p
-                className={`ticket-legend font-bold uppercase tracking-tight ${
+                className={`ticket-legend font-bold uppercase tracking-tight text-black ${
                   es58mm ? 'text-[8.5px]' : 'text-[10px]'
                 }`}
               >
                 COMPROBANTE INTERNO DE DESPACHO — NO VÁLIDO COMO FACTURA
               </p>
               <p
-                className={`ticket-verse mt-2 italic leading-snug break-words ${
-                  es58mm ? 'text-[9px]' : 'text-[10.5px]'
+                className={`ticket-verse mt-2 not-italic font-bold text-black leading-snug break-words ${
+                  es58mm ? 'text-[10px]' : 'text-[11.5px]'
                 }`}
               >
                 &ldquo;Todo lo que hagan, háganlo de corazón, como para el Señor
                 y no para los hombres&rdquo;
               </p>
               <p
-                className={`ticket-verse-ref mt-1 font-extrabold ${
-                  es58mm ? 'text-[9.5px]' : 'text-[11px]'
+                className={`ticket-verse-ref mt-1 not-italic font-extrabold text-black ${
+                  es58mm ? 'text-[10.5px]' : 'text-[12px]'
                 }`}
               >
                 Colosenses 3:23

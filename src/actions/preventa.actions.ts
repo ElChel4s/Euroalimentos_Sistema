@@ -67,7 +67,6 @@ export interface ClientePreventaItem {
 export interface RegistrarPreventaItemInput {
   id_producto: number;
   kilos_estimados: number;
-  precio_unitario_custom?: number;
 }
 
 export interface RegistrarPreventaInput {
@@ -75,10 +74,23 @@ export interface RegistrarPreventaInput {
   observaciones: string;
   observacion_preventa?: string;
   registrado_por_nombre?: string;
-  usar_tarifa_especial?: boolean;
   items: RegistrarPreventaItemInput[];
   tipo_venta?: TipoVenta;
   plazo_dias?: number;
+}
+
+export interface RegistrarPedidoAdminItemInput {
+  id_producto: number;
+  kilos_estimados: number;
+  precio_unitario_bs?: number;
+}
+
+export interface RegistrarPedidoAdminInput {
+  id_cliente: number;
+  tipo_venta: TipoVenta;
+  plazo_dias: number;
+  observaciones: string;
+  items: RegistrarPedidoAdminItemInput[];
 }
 
 export type RegistrarPreventaResult =
@@ -141,67 +153,8 @@ function normalizeZonaRelation(
 }
 
 /**
- * Obtiene el mapa de precios especiales configurados para un cliente (`id_producto -> precio_especial`).
- */
-export async function obtenerPreciosEspecialesClientePreventaAction(
-  idCliente: number
-): Promise<
-  { ok: true; precios: Record<number, number> } | { ok: false; error: string }
-> {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (
-    !usuario ||
-    (usuario.rol !== 'VENDEDOR' && usuario.rol !== 'ADMINISTRADOR')
-  ) {
-    return {
-      ok: false,
-      error: 'Sesión no autorizada para consultar tarifas del cliente.',
-    };
-  }
-
-  if (!Number.isInteger(idCliente) || idCliente <= 0) {
-    return { ok: true, precios: {} };
-  }
-
-  const supabase = await createClient();
-  const dbClient = hasSupabaseAdminEnv()
-    ? createSupabaseAdminClient()
-    : supabase;
-
-  const { data, error } = await dbClient
-    .from('precios_especiales_cliente')
-    .select('id_producto, precio_especial')
-    .eq('id_cliente', idCliente);
-
-  if (error) {
-    const code = (error as { code?: string }).code;
-    if (
-      code === '42P01' ||
-      error.message.includes('precios_especiales_cliente')
-    ) {
-      return { ok: true, precios: {} };
-    }
-    return { ok: false, error: error.message };
-  }
-
-  const precios: Record<number, number> = {};
-  for (const row of (data ?? []) as {
-    id_producto: number;
-    precio_especial: number;
-  }[]) {
-    const idProd = Number(row.id_producto);
-    const val = Number(row.precio_especial);
-    if (idProd > 0 && Number.isFinite(val) && val >= 0) {
-      precios[idProd] = Number(val.toFixed(2));
-    }
-  }
-
-  return { ok: true, precios };
-}
-
-/**
  * Registra una preventa de forma transaccional en PostgreSQL mediante `rpc_registrar_preventa`,
- * congelando precios unitarios y reservando `stock_comprometido_kilos`.
+ * congelando precios de catálogo y reservando `stock_comprometido_kilos`.
  */
 export async function registrarPreventaAction(
   input: RegistrarPreventaInput
@@ -277,33 +230,23 @@ export async function registrarPreventaAction(
     ? createSupabaseAdminClient()
     : supabase;
 
-  const aplicarTarifaEspecial = Boolean(input.usar_tarifa_especial);
-
-  // Consultar tarifas especiales solo si el pedido confirmó usar tarifa especial
-  const preciosEspecialesMap = new Map<number, number>();
   const productIds = Array.from(
     new Set(itemsNormalizados.map((item) => item.id_producto))
   );
-  if (aplicarTarifaEspecial && productIds.length > 0) {
-    const { data: especialesData, error: especialesErr } = await dbClient
-      .from('precios_especiales_cliente')
-      .select('id_producto, precio_especial')
-      .eq('id_cliente', input.id_cliente)
+  const precioListaMap = new Map<number, number>();
+  if (productIds.length > 0) {
+    const { data: prodsData } = await dbClient
+      .from('productos')
+      .select('id_producto, precio_kilo_bs')
       .in('id_producto', productIds);
-
-    if (!especialesErr && Array.isArray(especialesData)) {
-      for (const row of especialesData as {
-        id_producto: number;
-        precio_especial: number;
-      }[]) {
-        const val = Number(row.precio_especial);
-        if (Number.isFinite(val) && val >= 0) {
-          preciosEspecialesMap.set(
-            Number(row.id_producto),
-            Number(val.toFixed(2))
-          );
-        }
-      }
+    for (const row of (prodsData ?? []) as {
+      id_producto: number;
+      precio_kilo_bs: number;
+    }[]) {
+      precioListaMap.set(
+        Number(row.id_producto),
+        Number(Number(row.precio_kilo_bs ?? 0).toFixed(2))
+      );
     }
   }
 
@@ -360,40 +303,14 @@ export async function registrarPreventaAction(
       );
     }
 
-    // Congelar precio especial de cliente o precio manual editado por ADMINISTRADOR
-    const esAdmin = usuario.rol === 'ADMINISTRADOR';
-    const overrides: { id_producto: number; precio: number }[] = [];
-
-    for (const item of input.items) {
-      if (
-        esAdmin &&
-        typeof item.precio_unitario_custom === 'number' &&
-        Number.isFinite(item.precio_unitario_custom) &&
-        item.precio_unitario_custom >= 0
-      ) {
-        overrides.push({
-          id_producto: item.id_producto,
-          precio: Number(item.precio_unitario_custom.toFixed(2)),
-        });
-      } else if (
-        aplicarTarifaEspecial &&
-        preciosEspecialesMap.has(item.id_producto)
-      ) {
-        overrides.push({
-          id_producto: item.id_producto,
-          precio: preciosEspecialesMap.get(item.id_producto)!,
-        });
-      }
-    }
-
-    if (overrides.length > 0) {
+    if (precioListaMap.size > 0) {
       await Promise.all(
-        overrides.map((ov) =>
+        Array.from(precioListaMap.entries()).map(([idProd, precioLista]) =>
           dbClient
             .from('detalle_pedidos')
-            .update({ precio_unitario_congelado: ov.precio })
+            .update({ precio_lista_bs: precioLista })
             .eq('id_pedido', idPedido)
-            .eq('id_producto', ov.id_producto)
+            .eq('id_producto', idProd)
         )
       );
     }
@@ -403,6 +320,216 @@ export async function registrarPreventaAction(
   revalidatePath('/vendedor/mis-pedidos');
   revalidatePath('/despacho');
   revalidatePath('/admin/historial');
+
+  return {
+    ok: true,
+    id_pedido: Number.isFinite(idPedido) ? idPedido : 0,
+  };
+}
+
+/**
+ * Registra un pedido desde Administración (`/admin/nueva-venta`), permitiendo ajustar precios unitarios
+ * por producto en el resumen y auditando diferencias en `public.historial_precios_producto`.
+ */
+export async function registrarPedidoAdminAction(
+  input: RegistrarPedidoAdminInput
+): Promise<RegistrarPreventaResult> {
+  const usuario = await getUsuarioConPerfilActivo();
+  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
+    return {
+      ok: false,
+      error:
+        'Acceso denegado: solo un usuario ADMINISTRADOR puede registrar pedidos desde Administración.',
+    };
+  }
+
+  if (!Number.isInteger(input.id_cliente) || input.id_cliente <= 0) {
+    return {
+      ok: false,
+      error: 'Seleccione un cliente válido antes de confirmar el pedido.',
+    };
+  }
+
+  if (!Array.isArray(input.items) || input.items.length === 0) {
+    return {
+      ok: false,
+      error: 'Debe agregar al menos un producto con kilos estimados.',
+    };
+  }
+
+  for (const item of input.items) {
+    if (
+      !Number.isInteger(item.id_producto) ||
+      item.id_producto <= 0 ||
+      typeof item.kilos_estimados !== 'number' ||
+      !Number.isFinite(item.kilos_estimados) ||
+      item.kilos_estimados <= 0
+    ) {
+      return {
+        ok: false,
+        error:
+          'Todos los productos deben tener una cantidad positiva mayor a 0 kg.',
+      };
+    }
+    if (
+      item.precio_unitario_bs !== undefined &&
+      (typeof item.precio_unitario_bs !== 'number' ||
+        !Number.isFinite(item.precio_unitario_bs) ||
+        item.precio_unitario_bs < 0)
+    ) {
+      return {
+        ok: false,
+        error: 'Uno de los precios editados no es un monto válido en Bs.',
+      };
+    }
+  }
+
+  const itemsNormalizados = input.items.map((item) => ({
+    id_producto: item.id_producto,
+    kilos_estimados: Number(item.kilos_estimados.toFixed(3)),
+  }));
+
+  const tipoVenta: TipoVenta =
+    input.tipo_venta === 'CREDITO' ? 'CREDITO' : 'CONTADO';
+  const plazoDias =
+    tipoVenta === 'CREDITO'
+      ? Math.max(1, Math.trunc(Number(input.plazo_dias || 1)))
+      : 0;
+  const obsLimpia = (input.observaciones ?? '').trim() || null;
+
+  const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
+
+  const productIds = Array.from(
+    new Set(itemsNormalizados.map((item) => item.id_producto))
+  );
+  const precioListaMap = new Map<number, number>();
+
+  const { data: prodsData, error: prodsError } = await dbClient
+    .from('productos')
+    .select('id_producto, precio_kilo_bs')
+    .in('id_producto', productIds);
+
+  if (prodsError) {
+    return {
+      ok: false,
+      error: prodsError.message || 'No se pudo consultar el catálogo vigente.',
+    };
+  }
+
+  for (const row of (prodsData ?? []) as {
+    id_producto: number;
+    precio_kilo_bs: number;
+  }[]) {
+    precioListaMap.set(
+      Number(row.id_producto),
+      Number(Number(row.precio_kilo_bs ?? 0).toFixed(2))
+    );
+  }
+
+  const { data, error } = await supabase.rpc('rpc_registrar_preventa', {
+    p_id_cliente: input.id_cliente,
+    p_id_vendedor: usuario.id_usuario,
+    p_observaciones: obsLimpia,
+    p_items: itemsNormalizados,
+    p_tipo_venta: tipoVenta,
+    p_plazo_dias: plazoDias,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error:
+        error.message || 'No se pudo registrar el pedido en la base de datos.',
+    };
+  }
+
+  const rawData = data as unknown;
+  const idPedido =
+    typeof rawData === 'number'
+      ? rawData
+      : typeof rawData === 'object' &&
+          rawData !== null &&
+          'id_pedido' in rawData
+        ? Number((rawData as { id_pedido: unknown }).id_pedido)
+        : Number(rawData ?? 0);
+
+  if (Number.isFinite(idPedido) && idPedido > 0) {
+    await dbClient
+      .from('pedidos')
+      .update({
+        observacion_preventa: obsLimpia,
+        tipo_venta: tipoVenta,
+        plazo_dias: plazoDias,
+      })
+      .eq('id_pedido', idPedido);
+
+    const historialRows: {
+      id_producto: number;
+      tipo_registro: 'VENTA_ADMIN_ESPECIAL';
+      precio_anterior_bs: number;
+      precio_nuevo_bs: number;
+      id_pedido: number;
+      id_cliente: number;
+      id_usuario: number;
+      motivo: string;
+    }[] = [];
+
+    await Promise.all(
+      input.items.map(async (item) => {
+        const precioLista = precioListaMap.get(item.id_producto) ?? 0;
+        const precioFinal =
+          item.precio_unitario_bs !== undefined
+            ? Number(item.precio_unitario_bs.toFixed(2))
+            : precioLista;
+
+        await dbClient
+          .from('detalle_pedidos')
+          .update({
+            precio_lista_bs: precioLista,
+            precio_unitario_congelado: precioFinal,
+          })
+          .eq('id_pedido', idPedido)
+          .eq('id_producto', item.id_producto);
+
+        if (Math.abs(precioFinal - precioLista) >= 0.005) {
+          historialRows.push({
+            id_producto: item.id_producto,
+            tipo_registro: 'VENTA_ADMIN_ESPECIAL',
+            precio_anterior_bs: precioLista,
+            precio_nuevo_bs: precioFinal,
+            id_pedido: idPedido,
+            id_cliente: input.id_cliente,
+            id_usuario: usuario.id_usuario,
+            motivo: obsLimpia
+              ? `Pedido #${idPedido} · ${obsLimpia}`
+              : `Precio ajustado en Pedido #${idPedido} desde Administración`,
+          });
+        }
+      })
+    );
+
+    if (historialRows.length > 0) {
+      const { error: histErr } = await dbClient
+        .from('historial_precios_producto')
+        .insert(historialRows);
+      if (histErr) {
+        console.error(
+          '[HISTORIAL PRECIOS VENTA ADMIN WARN]:',
+          histErr.message
+        );
+      }
+    }
+  }
+
+  revalidatePath('/admin/nueva-venta');
+  revalidatePath('/admin/historial');
+  revalidatePath('/admin/catalogo');
+  revalidatePath('/despacho');
+  revalidatePath('/produccion/lotes');
+  revalidatePath('/vendedor/mis-pedidos');
 
   return {
     ok: true,

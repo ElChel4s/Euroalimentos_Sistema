@@ -477,16 +477,16 @@ const RUTAS_POR_ROL: Record<RolUsuarioEnum, NavItemConfig[]> = {
   ],
   ADMINISTRADOR: [
     {
+      label: 'Nuevo Pedido',
+      shortLabel: 'Pedido',
+      href: '/admin/nueva-venta',
+      icon: ShoppingBag,
+    },
+    {
       label: 'Historial y Rebotes',
       shortLabel: 'Historial',
       href: '/admin/historial',
       icon: History,
-    },
-    {
-      label: 'Ruta Repartidores',
-      shortLabel: 'Reparto',
-      href: '/repartidor',
-      icon: Truck,
     },
     {
       label: 'Reportes SAC',
@@ -858,7 +858,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   ? 'grid-cols-3'
                   : navItems.length === 4
                     ? 'grid-cols-4'
-                    : 'grid-cols-5'
+                    : navItems.length === 5
+                      ? 'grid-cols-5'
+                      : 'grid-cols-6'
           }`}
         >
           {navItems.map((item) => {

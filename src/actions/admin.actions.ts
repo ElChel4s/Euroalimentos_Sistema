@@ -467,6 +467,18 @@ export async function guardarProductoAction(
     'id_producto, codigo_sku, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, costo_unitario_bs, stock_minimo_alerta, stock_fisico_kilos, stock_disponible_kilos, activo';
 
   if (input.id_producto && input.id_producto > 0) {
+    const dbClient = hasSupabaseAdminEnv() ? createAdminClient() : supabase;
+    const { data: prevProd } = await dbClient
+      .from('productos')
+      .select('precio_kilo_bs')
+      .eq('id_producto', input.id_producto)
+      .maybeSingle();
+    const precioAnterior =
+      prevProd?.precio_kilo_bs !== undefined &&
+      prevProd?.precio_kilo_bs !== null
+        ? Number(Number(prevProd.precio_kilo_bs).toFixed(2))
+        : null;
+
     const updatePayload: {
       codigo_sku: string;
       nombre_producto: string;
@@ -513,7 +525,28 @@ export async function guardarProductoAction(
       };
     }
 
+    if (
+      precioAnterior !== null &&
+      Math.abs(precioAnterior - precio) >= 0.005
+    ) {
+      const { error: histErr } = await dbClient
+        .from('historial_precios_producto')
+        .insert({
+          id_producto: input.id_producto,
+          tipo_registro: 'CAMBIO_CATALOGO',
+          precio_anterior_bs: precioAnterior,
+          precio_nuevo_bs: precio,
+          id_usuario: usuario.id_usuario,
+          motivo: `Actualización de precio base en catálogo (${codigoSku})`,
+        });
+
+      if (histErr) {
+        console.error('[HISTORIAL PRECIO CATALOGO WARN]:', histErr.message);
+      }
+    }
+
     revalidatePath('/admin/catalogo');
+    revalidatePath('/admin/nueva-venta');
     revalidatePath('/vendedor/nueva-venta');
     revalidatePath('/despacho');
     revalidatePath('/produccion/lotes');
@@ -2373,21 +2406,30 @@ export async function obtenerBitacoraMovimientosKardexAction(
 }
 
 // ============================================================================
-// TARIFAS ESPECIALES POR CLIENTE (ADMINISTRACIÓN EXCLUSIVA)
+// AUDITORÍA HISTÓRICA DE PRECIOS POR PRODUCTO (ADMINISTRACIÓN EXCLUSIVA)
 // ============================================================================
 
-export interface PrecioEspecialClienteRow {
-  id_precio_especial: number;
-  id_cliente: number;
+export interface HistorialPrecioProductoAdminRow {
+  id_historial: number;
   id_producto: number;
-  precio_especial: number;
-  actualizado_en: string;
+  tipo_registro: 'CAMBIO_CATALOGO' | 'VENTA_ADMIN_ESPECIAL';
+  precio_anterior_bs: number;
+  precio_nuevo_bs: number;
+  id_pedido: number | null;
+  nro_nota_venta: number | null;
+  id_cliente: number | null;
+  cliente_nombre: string | null;
+  codigo_cliente_sac: string | null;
+  id_usuario: number;
+  usuario_nombre: string;
+  motivo: string | null;
+  fecha_registro: string;
 }
 
-export async function obtenerPreciosEspecialesClienteAction(
-  idCliente: number
+export async function obtenerHistorialPreciosProductoAction(
+  idProducto: number
 ): Promise<
-  | { ok: true; precios: PrecioEspecialClienteRow[] }
+  | { ok: true; historial: HistorialPrecioProductoAdminRow[] }
   | { ok: false; error: string }
 > {
   const usuario = await getUsuarioConPerfilActivo();
@@ -2395,170 +2437,164 @@ export async function obtenerPreciosEspecialesClienteAction(
     return {
       ok: false,
       error:
-        'Solo un usuario ADMINISTRADOR puede consultar las tarifas especiales.',
+        'Solo un usuario ADMINISTRADOR puede consultar el historial de precios.',
     };
   }
 
-  if (!Number.isInteger(idCliente) || idCliente <= 0) {
-    return { ok: false, error: 'Identificador de cliente inválido.' };
+  if (!Number.isInteger(idProducto) || idProducto <= 0) {
+    return { ok: false, error: 'Identificador de producto inválido.' };
   }
 
   const supabase = await createClient();
   const dbClient = hasSupabaseAdminEnv() ? createAdminClient() : supabase;
 
   const { data, error } = await dbClient
-    .from('precios_especiales_cliente')
+    .from('historial_precios_producto')
     .select(
-      'id_precio_especial, id_cliente, id_producto, precio_especial, actualizado_en'
+      'id_historial, id_producto, tipo_registro, precio_anterior_bs, precio_nuevo_bs, id_pedido, id_cliente, id_usuario, motivo, fecha_registro'
     )
-    .eq('id_cliente', idCliente);
+    .eq('id_producto', idProducto)
+    .order('fecha_registro', { ascending: false })
+    .order('id_historial', { ascending: false })
+    .limit(200);
 
   if (error) {
     const code = (error as { code?: string }).code;
     if (
       code === '42P01' ||
-      error.message.includes('precios_especiales_cliente')
+      error.message.includes('historial_precios_producto')
     ) {
       return {
         ok: false,
         error:
-          'La tabla precios_especiales_cliente aún no existe en Supabase. Ejecute la migración SQL primero.',
+          'La tabla historial_precios_producto aún no existe en Supabase. Ejecute la migración SQL primero.',
       };
     }
-    return {
-      ok: false,
-      error: error.message || 'No se pudieron consultar las tarifas especiales.',
-    };
-  }
-
-  const precios: PrecioEspecialClienteRow[] = (
-    (data ?? []) as {
-      id_precio_especial: number;
-      id_cliente: number;
-      id_producto: number;
-      precio_especial: number;
-      actualizado_en: string;
-    }[]
-  ).map((row) => ({
-    id_precio_especial: Number(row.id_precio_especial),
-    id_cliente: Number(row.id_cliente),
-    id_producto: Number(row.id_producto),
-    precio_especial: Number(row.precio_especial),
-    actualizado_en: String(row.actualizado_en ?? ''),
-  }));
-
-  return { ok: true, precios };
-}
-
-export interface GuardarTarifaEspecialItemInput {
-  id_producto: number;
-  precio_especial: number | null;
-}
-
-export interface GuardarPreciosEspecialesClienteInput {
-  id_cliente: number;
-  tarifas: GuardarTarifaEspecialItemInput[];
-}
-
-export async function guardarPreciosEspecialesClienteAction(
-  input: GuardarPreciosEspecialesClienteInput
-): Promise<
-  | { ok: true; actualizados: number; eliminados: number }
-  | { ok: false; error: string }
-> {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
     return {
       ok: false,
       error:
-        'Solo un usuario ADMINISTRADOR puede modificar tarifas especiales.',
+        error.message || 'No se pudo consultar el historial de precios.',
     };
   }
 
-  if (!Number.isInteger(input.id_cliente) || input.id_cliente <= 0) {
-    return { ok: false, error: 'Cliente inválido.' };
-  }
-
-  if (!Array.isArray(input.tarifas)) {
-    return { ok: false, error: 'Lista de tarifas inválida.' };
-  }
-
-  const paraUpsert: {
-    id_cliente: number;
+  const rawRows = (data ?? []) as {
+    id_historial: number;
     id_producto: number;
-    precio_especial: number;
-    actualizado_por: number;
-    actualizado_en: string;
-  }[] = [];
-  const paraEliminarIds: number[] = [];
-  const ahoraIso = new Date().toISOString();
+    tipo_registro: string;
+    precio_anterior_bs: number;
+    precio_nuevo_bs: number;
+    id_pedido: number | null;
+    id_cliente: number | null;
+    id_usuario: number;
+    motivo: string | null;
+    fecha_registro: string;
+  }[];
 
-  for (const t of input.tarifas) {
-    if (!Number.isInteger(t.id_producto) || t.id_producto <= 0) continue;
-    if (t.precio_especial === null) {
-      paraEliminarIds.push(t.id_producto);
-    } else if (
-      typeof t.precio_especial === 'number' &&
-      Number.isFinite(t.precio_especial) &&
-      t.precio_especial >= 0
-    ) {
-      paraUpsert.push({
-        id_cliente: input.id_cliente,
-        id_producto: t.id_producto,
-        precio_especial: Number(t.precio_especial.toFixed(2)),
-        actualizado_por: usuario.id_usuario,
-        actualizado_en: ahoraIso,
-      });
-    } else {
-      return {
-        ok: false,
-        error: 'Uno de los precios especiales ingresados no es válido.',
-      };
-    }
+  if (rawRows.length === 0) {
+    return { ok: true, historial: [] };
   }
 
-  const supabase = await createClient();
-  const dbClient = hasSupabaseAdminEnv() ? createAdminClient() : supabase;
+  const usuarioIds = Array.from(
+    new Set(rawRows.map((r) => Number(r.id_usuario)).filter((id) => id > 0))
+  );
+  const clienteIds = Array.from(
+    new Set(
+      rawRows
+        .map((r) => (r.id_cliente ? Number(r.id_cliente) : 0))
+        .filter((id) => id > 0)
+    )
+  );
+  const pedidoIds = Array.from(
+    new Set(
+      rawRows
+        .map((r) => (r.id_pedido ? Number(r.id_pedido) : 0))
+        .filter((id) => id > 0)
+    )
+  );
 
-  if (paraUpsert.length > 0) {
-    const { error: upsertErr } = await dbClient
-      .from('precios_especiales_cliente')
-      .upsert(paraUpsert, {
-        onConflict: 'id_cliente,id_producto',
-      });
+  const [usuariosRes, clientesRes, pedidosRes] = await Promise.all([
+    usuarioIds.length > 0
+      ? dbClient
+          .from('usuarios')
+          .select('id_usuario, nombre_completo')
+          .in('id_usuario', usuarioIds)
+      : Promise.resolve({ data: [], error: null }),
+    clienteIds.length > 0
+      ? dbClient
+          .from('clientes')
+          .select('id_cliente, codigo_cliente_sac, nombre_comercial')
+          .in('id_cliente', clienteIds)
+      : Promise.resolve({ data: [], error: null }),
+    pedidoIds.length > 0
+      ? dbClient
+          .from('pedidos')
+          .select('id_pedido, nro_nota_venta')
+          .in('id_pedido', pedidoIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
 
-    if (upsertErr) {
-      return {
-        ok: false,
-        error:
-          upsertErr.message || 'No se pudieron guardar las tarifas especiales.',
-      };
-    }
+  const userMap = new Map<number, string>();
+  for (const u of (usuariosRes.data ?? []) as {
+    id_usuario: number;
+    nombre_completo: string;
+  }[]) {
+    userMap.set(Number(u.id_usuario), String(u.nombre_completo ?? 'Usuario'));
   }
 
-  if (paraEliminarIds.length > 0) {
-    const { error: delErr } = await dbClient
-      .from('precios_especiales_cliente')
-      .delete()
-      .eq('id_cliente', input.id_cliente)
-      .in('id_producto', paraEliminarIds);
-
-    if (delErr) {
-      return {
-        ok: false,
-        error:
-          delErr.message || 'No se pudieron quitar algunas tarifas especiales.',
-      };
-    }
+  const clientMap = new Map<
+    number,
+    { codigo_cliente_sac: string; nombre_comercial: string }
+  >();
+  for (const c of (clientesRes.data ?? []) as {
+    id_cliente: number;
+    codigo_cliente_sac: string;
+    nombre_comercial: string;
+  }[]) {
+    clientMap.set(Number(c.id_cliente), {
+      codigo_cliente_sac: String(c.codigo_cliente_sac ?? ''),
+      nombre_comercial: String(c.nombre_comercial ?? ''),
+    });
   }
 
-  revalidatePath('/admin/catalogo');
-  revalidatePath('/vendedor/nueva-venta');
+  const pedidoMap = new Map<number, number | null>();
+  for (const p of (pedidosRes.data ?? []) as {
+    id_pedido: number;
+    nro_nota_venta: number | null;
+  }[]) {
+    pedidoMap.set(
+      Number(p.id_pedido),
+      p.nro_nota_venta !== null && p.nro_nota_venta !== undefined
+        ? Number(p.nro_nota_venta)
+        : null
+    );
+  }
 
-  return {
-    ok: true,
-    actualizados: paraUpsert.length,
-    eliminados: paraEliminarIds.length,
-  };
+  const historial: HistorialPrecioProductoAdminRow[] = rawRows.map((r) => {
+    const cli = r.id_cliente ? clientMap.get(Number(r.id_cliente)) : undefined;
+    return {
+      id_historial: Number(r.id_historial),
+      id_producto: Number(r.id_producto),
+      tipo_registro:
+        r.tipo_registro === 'VENTA_ADMIN_ESPECIAL'
+          ? 'VENTA_ADMIN_ESPECIAL'
+          : 'CAMBIO_CATALOGO',
+      precio_anterior_bs: Number(r.precio_anterior_bs),
+      precio_nuevo_bs: Number(r.precio_nuevo_bs),
+      id_pedido: r.id_pedido !== null ? Number(r.id_pedido) : null,
+      nro_nota_venta:
+        r.id_pedido !== null
+          ? (pedidoMap.get(Number(r.id_pedido)) ?? null)
+          : null,
+      id_cliente: r.id_cliente !== null ? Number(r.id_cliente) : null,
+      cliente_nombre: cli?.nombre_comercial ?? null,
+      codigo_cliente_sac: cli?.codigo_cliente_sac ?? null,
+      id_usuario: Number(r.id_usuario),
+      usuario_nombre: userMap.get(Number(r.id_usuario)) ?? `Usuario #${r.id_usuario}`,
+      motivo: r.motivo ? String(r.motivo) : null,
+      fecha_registro: String(r.fecha_registro ?? ''),
+    };
+  });
+
+  return { ok: true, historial };
 }
 

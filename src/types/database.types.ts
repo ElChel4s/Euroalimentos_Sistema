@@ -229,6 +229,7 @@ export interface DetallePedido {
   kilos_reales: number | null;
   es_cortesia: boolean;
   precio_unitario_congelado: number;
+  precio_lista_bs?: number | null;
   readonly subtotal_bs: number | null;
 }
 
@@ -393,24 +394,21 @@ export interface VwVentasDesglosadasSac {
 }
 
 // ============================================================================
-// TARIFAS ESPECIALES POR CLIENTE
+// AUDITORÍA HISTÓRICA DE PRECIOS POR PRODUCTO
 // ============================================================================
 
-/** `public.precios_especiales_cliente` */
-export interface PrecioEspecialCliente {
-  id_precio_especial: number;
-  id_cliente: number;
+export type TipoRegistroPrecio = 'CAMBIO_CATALOGO' | 'VENTA_ADMIN_ESPECIAL';
+
+/** `public.historial_precios_producto` */
+export interface HistorialPrecioProducto {
+  id_historial: number;
   id_producto: number;
-  precio_especial: number;
-  actualizado_por: number | null;
-  actualizado_en: string;
+  tipo_registro: TipoRegistroPrecio;
+  precio_anterior_bs: number;
+  precio_nuevo_bs: number;
+  id_pedido: number | null;
+  id_cliente: number | null;
+  id_usuario: number;
+  motivo: string | null;
+  fecha_registro: string;
 }
-
-export type PrecioEspecialClienteInsert = Omit<
-  PrecioEspecialCliente,
-  'id_precio_especial' | 'actualizado_en'
->;
-
-export type PrecioEspecialClienteUpdate = Partial<
-  Omit<PrecioEspecialCliente, 'id_precio_especial'>
->;

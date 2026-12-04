@@ -12,6 +12,7 @@ import {
   ChevronRight,
   CreditCard,
   Gift,
+  History,
   KeyRound,
   Loader2,
   MapPin,
@@ -20,23 +21,22 @@ import {
   Plus,
   Search,
   Store,
-  Tag,
   Users,
   X,
 } from 'lucide-react';
 import {
   guardarClienteAction,
-  guardarPreciosEspecialesClienteAction,
   guardarProductoAction,
   guardarUsuarioAction,
   guardarZonaAction,
   habilitarCambioClaveUsuarioAction,
-  obtenerPreciosEspecialesClienteAction,
+  obtenerHistorialPreciosProductoAction,
   toggleClienteActivoAction,
   toggleProductoActivoAction,
   toggleUsuarioActivoAction,
   type ClienteSacAdminRow,
   type FormatoChorizoInput,
+  type HistorialPrecioProductoAdminRow,
   type ProductoCatalogoAdminRow,
   type UsuarioSistemaAdminRow,
   type ZonaMercadoAdminRow,
@@ -374,16 +374,14 @@ export function CatalogoAdminClient({
     activo: true,
   });
 
-  // Tarifas Especiales por Cliente
-  const [cliTarifas, setCliTarifas] = useState<ClienteSacAdminRow | null>(null);
-  const [tarifasDraft, setTarifasDraft] = useState<Record<number, string>>({});
-  const [tarifasOriginales, setTarifasOriginales] = useState<
-    Record<number, number>
-  >({});
-  const [busquedaTarifas, setBusquedaTarifas] = useState('');
-  const [soloConTarifaEspecial, setSoloConTarifaEspecial] = useState(false);
-  const [cargandoTarifas, setCargandoTarifas] = useState(false);
-  const [guardandoTarifas, setGuardandoTarifas] = useState(false);
+  // Historial de Precios por Producto
+  const [prodHistorial, setProdHistorial] =
+    useState<ProductoCatalogoAdminRow | null>(null);
+  const [historialPrecios, setHistorialPrecios] = useState<
+    HistorialPrecioProductoAdminRow[]
+  >([]);
+  const [cargandoHistorialPrecios, setCargandoHistorialPrecios] =
+    useState(false);
 
   // ==========================================================================
   // FILTROS Y PAGINACIÓN
@@ -1002,102 +1000,20 @@ export function CatalogoAdminClient({
   const getZonaCliente = (idZona: number) =>
     zonas.find((z) => z.id_zona === idZona);
 
-  const abrirModalTarifasCliente = async (cli: ClienteSacAdminRow) => {
-    setCliTarifas(cli);
-    setBusquedaTarifas('');
-    setSoloConTarifaEspecial(false);
-    setTarifasDraft({});
-    setTarifasOriginales({});
-    setCargandoTarifas(true);
-
+  const abrirModalHistorialPrecios = async (prod: ProductoCatalogoAdminRow) => {
+    setProdHistorial(prod);
+    setHistorialPrecios([]);
+    setCargandoHistorialPrecios(true);
     try {
-      const res = await obtenerPreciosEspecialesClienteAction(cli.id_cliente);
+      const res = await obtenerHistorialPreciosProductoAction(prod.id_producto);
       if (!res.ok) {
         notificar(res.error, 'warn');
-        setCliTarifas(null);
+        setProdHistorial(null);
         return;
       }
-
-      const draftMap: Record<number, string> = {};
-      const origMap: Record<number, number> = {};
-      for (const p of res.precios) {
-        draftMap[p.id_producto] = Number(p.precio_especial).toFixed(2);
-        origMap[p.id_producto] = Number(p.precio_especial);
-      }
-      setTarifasDraft(draftMap);
-      setTarifasOriginales(origMap);
+      setHistorialPrecios(res.historial);
     } finally {
-      setCargandoTarifas(false);
-    }
-  };
-
-  const productosParaTarifas = useMemo(() => {
-    const q = busquedaTarifas.trim().toLowerCase();
-    return productos.filter((p) => {
-      if (!p.activo && tarifasDraft[p.id_producto] === undefined) return false;
-      const tieneDraft = (tarifasDraft[p.id_producto] ?? '').trim() !== '';
-      if (soloConTarifaEspecial && !tieneDraft) return false;
-      if (!q) return true;
-      return (
-        p.codigo_sku.toLowerCase().includes(q) ||
-        p.nombre_producto.toLowerCase().includes(q)
-      );
-    });
-  }, [productos, busquedaTarifas, soloConTarifaEspecial, tarifasDraft]);
-
-  const guardarTarifasClienteSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cliTarifas || guardandoTarifas) return;
-
-    const cambios: { id_producto: number; precio_especial: number | null }[] =
-      [];
-
-    for (const p of productos) {
-      const raw = (tarifasDraft[p.id_producto] ?? '').trim();
-      const orig = tarifasOriginales[p.id_producto];
-
-      if (raw === '') {
-        if (orig !== undefined) {
-          cambios.push({ id_producto: p.id_producto, precio_especial: null });
-        }
-      } else {
-        const parsed = Number.parseFloat(raw.replace(',', '.'));
-        if (!Number.isFinite(parsed) || parsed < 0) {
-          notificar(
-            `Precio inválido para ${p.nombre_producto} (${p.codigo_sku}).`,
-            'warn'
-          );
-          return;
-        }
-        const rounded = Number(parsed.toFixed(2));
-        if (orig === undefined || orig !== rounded) {
-          cambios.push({ id_producto: p.id_producto, precio_especial: rounded });
-        }
-      }
-    }
-
-    if (cambios.length === 0) {
-      setCliTarifas(null);
-      return;
-    }
-
-    setGuardandoTarifas(true);
-    try {
-      const res = await guardarPreciosEspecialesClienteAction({
-        id_cliente: cliTarifas.id_cliente,
-        tarifas: cambios,
-      });
-      if (!res.ok) {
-        notificar(res.error, 'warn');
-        return;
-      }
-      notificar(
-        `Tarifas especiales de ${cliTarifas.nombre_comercial} guardadas (${res.actualizados} act., ${res.eliminados} quitadas).`
-      );
-      setCliTarifas(null);
-      router.refresh();
-    } finally {
-      setGuardandoTarifas(false);
+      setCargandoHistorialPrecios(false);
     }
   };
 
@@ -1523,11 +1439,23 @@ export function CatalogoAdminClient({
                         </td>
 
                         <td className="px-4 py-3.5 text-right align-middle">
-                          <div className="inline-flex items-center justify-end gap-2.5">
+                          <div className="inline-flex items-center justify-end gap-2">
                             <ActiveSwitch
                               checked={prod.activo}
                               onChange={(val) => handleToggleChorizo(prod, val)}
                             />
+                            <button
+                              type="button"
+                              onClick={() => abrirModalHistorialPrecios(prod)}
+                              title="Ver historial de precios del producto"
+                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border-2 border-amber-300 bg-amber-50 px-3 text-xs font-extrabold text-amber-950 transition hover:border-amber-400 hover:bg-[#FFCD00]/40"
+                            >
+                              <History
+                                className="h-3.5 w-3.5 text-[#C8102E]"
+                                strokeWidth={2.2}
+                              />
+                              <span>Historial</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => abrirModalEditarChorizo(prod)}
@@ -1639,14 +1567,25 @@ export function CatalogoAdminClient({
                       </div>
                     </div>
 
-                    <div className="mt-3">
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => abrirModalHistorialPrecios(prod)}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border-2 border-amber-300 bg-amber-50 px-3 text-xs font-extrabold text-amber-950 hover:bg-[#FFCD00]/40"
+                      >
+                        <History
+                          className="h-4 w-4 text-[#C8102E]"
+                          strokeWidth={2.2}
+                        />
+                        <span>Historial</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => abrirModalEditarChorizo(prod)}
-                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 hover:border-[#C8102E] hover:text-[#C8102E]"
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border-2 border-slate-200 bg-white px-3 text-xs font-bold text-slate-800 hover:border-[#C8102E] hover:text-[#C8102E]"
                       >
                         <Pencil className="h-4 w-4" strokeWidth={2.2} />
-                        <span>Editar Chorizo</span>
+                        <span>Editar</span>
                       </button>
                     </div>
                   </article>
@@ -2231,20 +2170,11 @@ export function CatalogoAdminClient({
                         </td>
 
                         <td className="px-4 py-3.5 text-right align-middle">
-                          <div className="inline-flex items-center justify-end gap-2">
+                          <div className="inline-flex items-center justify-end gap-2.5">
                             <ActiveSwitch
                               checked={cli.activo}
                               onChange={(val) => handleToggleCliente(cli, val)}
                             />
-                            <button
-                              type="button"
-                              onClick={() => abrirModalTarifasCliente(cli)}
-                              title="Configurar tarifas especiales por producto"
-                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border-2 border-amber-300 bg-amber-50 px-3 text-xs font-extrabold text-amber-950 transition hover:border-amber-400 hover:bg-[#FFCD00]/40"
-                            >
-                              <Tag className="h-3.5 w-3.5 text-[#C8102E]" strokeWidth={2.2} />
-                              <span>Tarifas</span>
-                            </button>
                             <button
                               type="button"
                               onClick={() => abrirModalEditarCliente(cli)}
@@ -2336,24 +2266,14 @@ export function CatalogoAdminClient({
                     </div>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => abrirModalTarifasCliente(cli)}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border-2 border-amber-300 bg-amber-50 px-3 text-xs font-extrabold text-amber-950 hover:bg-[#FFCD00]/40"
-                    >
-                      <Tag className="h-4 w-4 text-[#C8102E]" />
-                      <span>Tarifas</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => abrirModalEditarCliente(cli)}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border-2 border-slate-200 bg-white px-3 text-xs font-bold text-slate-800 hover:border-[#C8102E] hover:text-[#C8102E]"
-                    >
-                      <Pencil className="h-4 w-4" />
-                      <span>Editar</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => abrirModalEditarCliente(cli)}
+                    className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 hover:border-[#C8102E] hover:text-[#C8102E]"
+                  >
+                    <Pencil className="h-4 w-4" />
+                    <span>Editar Cliente SAC</span>
+                  </button>
                 </article>
               );
             })}
@@ -3476,206 +3396,160 @@ export function CatalogoAdminClient({
       )}
 
       {/* ====================================================================
-          MODAL 6: TARIFAS ESPECIALES POR CLIENTE
+          MODAL 6: HISTORIAL DE PRECIOS DEL PRODUCTO
          ==================================================================== */}
-      {cliTarifas && (
+      {prodHistorial && (
         <div
           role="dialog"
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 backdrop-blur-xs sm:p-4"
         >
-          <div className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border-2 border-slate-200 bg-white shadow-2xl">
+          <div className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border-2 border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b-2 border-[#FFCD00] bg-[#0F172A] px-5 py-4 text-white">
               <div className="min-w-0">
                 <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#FFCD00]">
-                  TARIFAS ESPECIALES · {cliTarifas.codigo_cliente_sac}
+                  HISTORIAL DE PRECIOS · {prodHistorial.codigo_sku}
                 </p>
                 <h3 className="truncate text-base font-extrabold">
-                  {cliTarifas.nombre_comercial}
+                  {prodHistorial.nombre_producto}
                 </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setCliTarifas(null)}
+                onClick={() => setProdHistorial(null)}
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form
-              onSubmit={guardarTarifasClienteSubmit}
-              className="flex min-h-0 flex-1 flex-col"
-            >
-              <div className="space-y-2.5 border-b border-slate-200 bg-slate-50 px-5 py-3">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <div className="relative flex-1">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={busquedaTarifas}
-                      onChange={(e) => setBusquedaTarifas(e.target.value)}
-                      placeholder="Buscar producto por SKU o nombre..."
-                      className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pr-3 pl-9 text-sm font-medium text-slate-900 focus:border-[#C8102E] focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSoloConTarifaEspecial((v) => !v)}
-                    className={`min-h-[42px] rounded-xl border px-3 text-xs font-extrabold transition ${
-                      soloConTarifaEspecial
-                        ? 'border-[#C8102E] bg-[#C8102E] text-white'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    Solo con tarifa (
-                    {
-                      Object.values(tarifasDraft).filter((v) => v.trim() !== '')
-                        .length
-                    }
-                    )
-                  </button>
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-2.5 text-xs">
+              <span className="font-semibold text-slate-600">
+                Precio vigente actual en catálogo:
+              </span>
+              <span className="rounded-lg bg-[#FFCD00] px-2.5 py-1 font-mono text-sm font-black text-slate-950">
+                Bs. {prodHistorial.precio_kilo_bs.toFixed(2)} / Kg
+              </span>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+              {cargandoHistorialPrecios ? (
+                <div className="flex items-center justify-center gap-2 py-12 text-sm font-bold text-slate-500">
+                  <Loader2 className="h-5 w-5 animate-spin text-[#C8102E]" />
+                  <span>Consultando auditoría histórica de precios...</span>
                 </div>
-                <p className="text-xs font-medium text-slate-600">
-                  Deje el campo vacío para usar el precio base del catálogo. Si
-                  asigna un precio especial, se aplicará automáticamente al
-                  vendedor cuando seleccione a este cliente.
-                </p>
-              </div>
+              ) : historialPrecios.length === 0 ? (
+                <div className="py-10 text-center text-sm font-semibold text-slate-500">
+                  Este producto aún no registra cambios de precio ni ventas con
+                  precio ajustado.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200">
+                  {historialPrecios.map((h) => {
+                    const esVentaAdmin =
+                      h.tipo_registro === 'VENTA_ADMIN_ESPECIAL';
+                    const diff = Number(
+                      (h.precio_nuevo_bs - h.precio_anterior_bs).toFixed(2)
+                    );
+                    const fechaStr = new Date(
+                      h.fecha_registro
+                    ).toLocaleString('es-BO', {
+                      timeZone: 'America/La_Paz',
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                    });
 
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
-                {cargandoTarifas ? (
-                  <div className="flex items-center justify-center gap-2 py-12 text-sm font-bold text-slate-500">
-                    <Loader2 className="h-5 w-5 animate-spin text-[#C8102E]" />
-                    <span>Cargando tarifas especiales del cliente...</span>
-                  </div>
-                ) : productosParaTarifas.length === 0 ? (
-                  <div className="py-10 text-center text-sm font-semibold text-slate-500">
-                    No hay productos que coincidan con el filtro.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-200">
-                    {productosParaTarifas.map((prod) => {
-                      const valorActual = tarifasDraft[prod.id_producto] ?? '';
-                      const tieneTarifa = valorActual.trim() !== '';
-                      const parsedTarifa = Number.parseFloat(
-                        valorActual.replace(',', '.')
-                      );
-                      const diff =
-                        tieneTarifa && Number.isFinite(parsedTarifa)
-                          ? Number(
-                              (parsedTarifa - prod.precio_kilo_bs).toFixed(2)
-                            )
-                          : null;
-
-                      return (
-                        <div
-                          key={prod.id_producto}
-                          className={`flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between ${
-                            tieneTarifa ? 'bg-amber-50/40 px-2 rounded-lg' : ''
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
-                                {prod.codigo_sku}
-                              </span>
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">
-                                {prod.formato}
-                              </span>
-                              {tieneTarifa && (
-                                <span className="rounded bg-[#FFCD00] px-1.5 py-0.5 font-mono text-[10px] font-black text-slate-950">
-                                  TARIFA ESPECIAL
-                                </span>
-                              )}
-                            </div>
-                            <p className="mt-0.5 truncate text-sm font-bold text-slate-900">
-                              {prod.nombre_producto}
-                            </p>
-                            <p className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
-                              Precio base: Bs. {prod.precio_kilo_bs.toFixed(2)}/kg
-                              {diff !== null && (
-                                <span
-                                  className={`ml-2 font-extrabold ${
-                                    diff < 0
-                                      ? 'text-emerald-700'
-                                      : diff > 0
-                                        ? 'text-[#C8102E]'
-                                        : 'text-slate-600'
-                                  }`}
-                                >
-                                  ({diff >= 0 ? '+' : ''}
-                                  {diff.toFixed(2)} Bs.)
-                                </span>
-                              )}
-                            </p>
+                    return (
+                      <div key={h.id_historial} className="space-y-1 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`rounded px-2 py-0.5 font-mono text-[10px] font-black uppercase ${
+                                esVentaAdmin
+                                  ? 'border border-amber-300 bg-amber-100 text-amber-950'
+                                  : 'border border-sky-300 bg-sky-100 text-sky-950'
+                              }`}
+                            >
+                              {esVentaAdmin
+                                ? 'VENTA ADMIN AJUSTADA'
+                                : 'CAMBIO CATÁLOGO'}
+                            </span>
+                            <span className="font-mono text-xs font-semibold text-slate-500">
+                              {fechaStr}
+                            </span>
                           </div>
 
-                          <div className="flex items-center gap-1.5 sm:shrink-0">
-                            <div className="relative w-36">
-                              <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 font-mono text-xs font-bold text-slate-400">
-                                Bs.
-                              </span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                inputMode="decimal"
-                                value={valorActual}
-                                placeholder={prod.precio_kilo_bs.toFixed(2)}
-                                onChange={(e) =>
-                                  setTarifasDraft((prev) => ({
-                                    ...prev,
-                                    [prod.id_producto]: e.target.value,
-                                  }))
-                                }
-                                className="min-h-[42px] w-full rounded-xl border-2 border-slate-300 bg-white pr-2.5 pl-9 text-right font-mono text-sm font-black tabular-nums text-slate-950 focus:border-[#C8102E] focus:outline-none"
-                              />
-                            </div>
-                            {tieneTarifa && (
-                              <button
-                                type="button"
-                                title="Quitar tarifa especial"
-                                onClick={() =>
-                                  setTarifasDraft((prev) => {
-                                    const next = { ...prev };
-                                    delete next[prod.id_producto];
-                                    return next;
-                                  })
-                                }
-                                className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-500 hover:border-red-300 hover:bg-red-50 hover:text-[#C8102E]"
-                              >
-                                <X className="h-4 w-4" />
-                              </button>
-                            )}
+                          <div className="flex items-center gap-1.5 font-mono text-xs font-extrabold tabular-nums">
+                            <span className="text-slate-500">
+                              Bs. {h.precio_anterior_bs.toFixed(2)}
+                            </span>
+                            <span className="text-slate-400">→</span>
+                            <span className="text-slate-950">
+                              Bs. {h.precio_nuevo_bs.toFixed(2)}
+                            </span>
+                            <span
+                              className={
+                                diff < 0
+                                  ? 'text-emerald-700'
+                                  : diff > 0
+                                    ? 'text-[#C8102E]'
+                                    : 'text-slate-500'
+                              }
+                            >
+                              ({diff >= 0 ? '+' : ''}
+                              {diff.toFixed(2)})
+                            </span>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
 
-              <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
-                <button
-                  type="button"
-                  onClick={() => setCliTarifas(null)}
-                  className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-100"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={cargandoTarifas || guardandoTarifas}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C8102E] px-5 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#9E0B22] disabled:opacity-60"
-                >
-                  {guardandoTarifas && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  )}
-                  <span>Guardar Tarifas Especiales</span>
-                </button>
-              </div>
-            </form>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                          <span>
+                            Responsable:{' '}
+                            <strong className="text-slate-900">
+                              {h.usuario_nombre}
+                            </strong>
+                          </span>
+                          {h.cliente_nombre && (
+                            <span>
+                              Cliente:{' '}
+                              <strong className="text-slate-900">
+                                {h.codigo_cliente_sac
+                                  ? `${h.codigo_cliente_sac} · `
+                                  : ''}
+                                {h.cliente_nombre}
+                              </strong>
+                            </span>
+                          )}
+                          {h.id_pedido && (
+                            <span className="font-mono font-bold text-[#C8102E]">
+                              {h.nro_nota_venta
+                                ? `Nota N° ${String(h.nro_nota_venta).padStart(6, '0')}`
+                                : `Pedido #${h.id_pedido}`}
+                            </span>
+                          )}
+                        </div>
+
+                        {h.motivo && (
+                          <p className="text-xs italic text-slate-500">
+                            {h.motivo}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setProdHistorial(null)}
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -145,6 +145,7 @@ CASE
     WHEN (kilos_reales IS NOT NULL) THEN round((kilos_reales * precio_unitario_congelado), 2)
     ELSE round((kilos_estimados * precio_unitario_congelado), 2)
 END,
+  precio_lista_bs numeric,
   CONSTRAINT detalle_pedidos_pkey PRIMARY KEY (id_detalle),
   CONSTRAINT detalle_pedidos_id_pedido_fkey FOREIGN KEY (id_pedido) REFERENCES public.pedidos(id_pedido),
   CONSTRAINT detalle_pedidos_id_producto_fkey FOREIGN KEY (id_producto) REFERENCES public.productos(id_producto)
@@ -215,15 +216,20 @@ CREATE TABLE public.perfil_repartidor (
   CONSTRAINT perfil_repartidor_pkey PRIMARY KEY (id_usuario),
   CONSTRAINT perfil_repartidor_id_usuario_fkey FOREIGN KEY (id_usuario) REFERENCES public.usuarios(id_usuario)
 );
-CREATE TABLE public.precios_especiales_cliente (
-  id_precio_especial integer NOT NULL DEFAULT nextval('precios_especiales_cliente_id_precio_especial_seq'::regclass),
-  id_cliente integer NOT NULL,
+CREATE TABLE public.historial_precios_producto (
+  id_historial bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
   id_producto integer NOT NULL,
-  precio_especial numeric NOT NULL CHECK (precio_especial >= 0::numeric),
-  actualizado_por integer,
-  actualizado_en timestamp with time zone NOT NULL DEFAULT now(),
-  CONSTRAINT precios_especiales_cliente_pkey PRIMARY KEY (id_precio_especial),
-  CONSTRAINT precios_especiales_cliente_id_cliente_fkey FOREIGN KEY (id_cliente) REFERENCES public.clientes(id_cliente),
-  CONSTRAINT precios_especiales_cliente_id_producto_fkey FOREIGN KEY (id_producto) REFERENCES public.productos(id_producto),
-  CONSTRAINT precios_especiales_cliente_actualizado_por_fkey FOREIGN KEY (actualizado_por) REFERENCES public.usuarios(id_usuario)
+  tipo_registro character varying NOT NULL CHECK (tipo_registro::text = ANY (ARRAY['CAMBIO_CATALOGO'::character varying, 'VENTA_ADMIN_ESPECIAL'::character varying]::text[])),
+  precio_anterior_bs numeric NOT NULL,
+  precio_nuevo_bs numeric NOT NULL,
+  id_pedido integer,
+  id_cliente integer,
+  id_usuario integer NOT NULL,
+  motivo text,
+  fecha_registro timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT historial_precios_producto_pkey PRIMARY KEY (id_historial),
+  CONSTRAINT historial_precios_producto_id_producto_fkey FOREIGN KEY (id_producto) REFERENCES public.productos(id_producto),
+  CONSTRAINT historial_precios_producto_id_pedido_fkey FOREIGN KEY (id_pedido) REFERENCES public.pedidos(id_pedido),
+  CONSTRAINT historial_precios_producto_id_cliente_fkey FOREIGN KEY (id_cliente) REFERENCES public.clientes(id_cliente),
+  CONSTRAINT historial_precios_producto_id_usuario_fkey FOREIGN KEY (id_usuario) REFERENCES public.usuarios(id_usuario)
 );

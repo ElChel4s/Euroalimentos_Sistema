@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -21,14 +21,12 @@ import {
   Search,
   ShoppingBag,
   Store,
-  Tag,
   Trash2,
   UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
 import {
-  obtenerPreciosEspecialesClientePreventaAction,
   registrarPreventaAction,
   type CategoriaPreventaItem,
   type ClientePreventaItem,
@@ -51,7 +49,6 @@ export interface PreventaMobileFormProps {
   codigoVendedor: string;
   metaDiariaKilos: number;
   esCuentaCompartida?: boolean;
-  esAdmin?: boolean;
 }
 
 interface PreventaDraftV1 {
@@ -59,7 +56,6 @@ interface PreventaDraftV1 {
   itemsCarrito: Record<number, number>;
   registradoPorNombre: string;
   observaciones: string;
-  usarTarifaEspecial?: boolean;
 }
 
 interface LineaPreventa {
@@ -71,8 +67,6 @@ interface LineaPreventa {
   peso_unidad_kilos: number;
   unidades: number;
   precio_kilo_bs: number;
-  es_tarifa_especial: boolean;
-  es_precio_editado_admin: boolean;
   kilos_estimados: number;
   requiere_produccion: boolean;
 }
@@ -129,7 +123,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
   codigoVendedor,
   metaDiariaKilos,
   esCuentaCompartida = false,
-  esAdmin = false,
 }) => {
   const router = useRouter();
   const draftStorageKey = `euroalimentos_preventa_draft_v1_${idVendedor ?? codigoVendedor}`;
@@ -169,36 +162,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
   const [cantidadPorProducto, setCantidadPorProducto] = useState<
     Record<number, number>
   >({});
-
-  // --- Tarifas Especiales por Cliente (confirmables) y Edición de Precio Admin ---
-  const [preciosEspecialesState, setPreciosEspecialesState] = useState<{
-    idCliente: number;
-    precios: Record<number, number>;
-  } | null>(null);
-  const [usarTarifaEspecial, setUsarTarifaEspecial] = useState(false);
-  const [modalTarifaEspecialAbierto, setModalTarifaEspecialAbierto] =
-    useState(false);
-  const debePreguntarTarifaClienteIdRef = useRef<number | null>(null);
-  const [preciosEditadosAdmin, setPreciosEditadosAdmin] = useState<
-    Record<number, number>
-  >({});
-
-  const preciosEspeciales = useMemo(
-    () =>
-      clienteSeleccionado &&
-        preciosEspecialesState?.idCliente === clienteSeleccionado.id_cliente
-        ? preciosEspecialesState.precios
-        : {},
-    [clienteSeleccionado, preciosEspecialesState]
-  );
-
-  const cantidadTarifasCliente = useMemo(
-    () => Object.keys(preciosEspeciales).length,
-    [preciosEspeciales]
-  );
-  const tieneTarifasCliente = Boolean(
-    clienteSeleccionado && cantidadTarifasCliente > 0
-  );
 
   // --- Estado de Observaciones, Cuenta Compartida, Persistencia y Envío ---
   const [registradoPorNombre, setRegistradoPorNombre] = useState('');
@@ -265,9 +228,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
 
           if (hayContenido) {
             if (clienteValido) setClienteSeleccionado(clienteValido);
-            if (typeof parsed.usarTarifaEspecial === 'boolean') {
-              setUsarTarifaEspecial(parsed.usarTarifaEspecial);
-            }
             if (Object.keys(itemsValidos).length > 0) {
               setCantidadPorProducto(itemsValidos);
             }
@@ -292,37 +252,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftStorageKey]);
 
-  // --- Cargar Tarifas Especiales cada vez que cambia el cliente seleccionado ---
-  useEffect(() => {
-    let cancelado = false;
-    const idCliente = clienteSeleccionado?.id_cliente;
-    if (!idCliente) return;
-
-    obtenerPreciosEspecialesClientePreventaAction(idCliente)
-      .then((res) => {
-        if (cancelado) return;
-        const precios = res.ok ? res.precios : {};
-        setPreciosEspecialesState({ idCliente, precios });
-        if (debePreguntarTarifaClienteIdRef.current === idCliente) {
-          debePreguntarTarifaClienteIdRef.current = null;
-          if (Object.keys(precios).length > 0) {
-            setModalTarifaEspecialAbierto(true);
-          }
-        }
-      })
-      .catch(() => {
-        if (cancelado) return;
-        setPreciosEspecialesState({ idCliente, precios: {} });
-        if (debePreguntarTarifaClienteIdRef.current === idCliente) {
-          debePreguntarTarifaClienteIdRef.current = null;
-        }
-      });
-
-    return () => {
-      cancelado = true;
-    };
-  }, [clienteSeleccionado?.id_cliente]);
-
   // --- Auto-guardado en localStorage al modificar cliente, ítems u obs ---
   useEffect(() => {
     if (!hidratacionLista) return;
@@ -343,7 +272,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
         itemsCarrito: cantidadPorProducto,
         registradoPorNombre,
         observaciones,
-        usarTarifaEspecial,
       };
       window.localStorage.setItem(draftStorageKey, JSON.stringify(payload));
     } catch {
@@ -356,7 +284,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     cantidadPorProducto,
     registradoPorNombre,
     observaciones,
-    usarTarifaEspecial,
   ]);
 
   const handleDescartarBorrador = () => {
@@ -366,10 +293,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       // No-op
     }
     setClienteSeleccionado(null);
-    setPreciosEspecialesState(null);
-    setUsarTarifaEspecial(false);
-    setModalTarifaEspecialAbierto(false);
-    setPreciosEditadosAdmin({});
     setCantidadPorProducto({});
     setRegistradoPorNombre('');
     setObservaciones('');
@@ -459,24 +382,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
           ? Number((cantidadIngresada * pesoUnidad).toFixed(3))
           : cantidadIngresada;
 
-        const precioEspecial = usarTarifaEspecial
-          ? preciosEspeciales[p.id_producto]
-          : undefined;
-        const precioAdmin = esAdmin
-          ? preciosEditadosAdmin[p.id_producto]
-          : undefined;
-        const esPrecioEditadoAdmin =
-          precioAdmin !== undefined && Number.isFinite(precioAdmin);
-        const esTarifaEspecial =
-          !esPrecioEditadoAdmin &&
-          precioEspecial !== undefined &&
-          Number.isFinite(precioEspecial);
-        const precioEfectivo = esPrecioEditadoAdmin
-          ? precioAdmin
-          : esTarifaEspecial
-            ? precioEspecial
-            : p.precio_kilo_bs;
-
         return {
           id_producto: p.id_producto,
           codigo_sku: p.codigo_sku,
@@ -485,14 +390,12 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
           es_por_unidad: esUnidad,
           peso_unidad_kilos: pesoUnidad,
           unidades: esUnidad ? cantidadIngresada : 0,
-          precio_kilo_bs: precioEfectivo,
-          es_tarifa_especial: esTarifaEspecial,
-          es_precio_editado_admin: esPrecioEditadoAdmin,
+          precio_kilo_bs: p.precio_kilo_bs,
           kilos_estimados: kilosEstimados,
           requiere_produccion: p.requiere_produccion,
         };
       });
-  }, [productos, cantidadPorProducto, preciosEspeciales, usarTarifaEspecial, preciosEditadosAdmin, esAdmin]);
+  }, [productos, cantidadPorProducto]);
 
   const totales = useMemo(() => {
     return lineasActivas.reduce(
@@ -537,21 +440,9 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
     cliente: ClientePreventaItem,
     avanzarCatalogo = false
   ) => {
-    const mismoCliente =
-      clienteSeleccionado?.id_cliente === cliente.id_cliente;
     setClienteSeleccionado(cliente);
-    setUsarTarifaEspecial(false);
-    setModalTarifaEspecialAbierto(false);
-    setPreciosEditadosAdmin({});
     setFeedbackBanner(null);
     setSheetClienteOpen(false);
-    if (mismoCliente) {
-      if (Object.keys(preciosEspeciales).length > 0) {
-        setModalTarifaEspecialAbierto(true);
-      }
-    } else {
-      debePreguntarTarifaClienteIdRef.current = cliente.id_cliente;
-    }
     if (avanzarCatalogo) {
       setPasoActivo('catalogo');
     }
@@ -624,13 +515,9 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
         observaciones: observaciones.trim(),
         observacion_preventa: observaciones.trim(),
         registrado_por_nombre: registradoPorNombre.trim() || undefined,
-        usar_tarifa_especial: tieneTarifasCliente ? usarTarifaEspecial : false,
         items: lineasActivas.map((l) => ({
           id_producto: l.id_producto,
           kilos_estimados: l.kilos_estimados,
-          ...(esAdmin && preciosEditadosAdmin[l.id_producto] !== undefined
-            ? { precio_unitario_custom: preciosEditadosAdmin[l.id_producto] }
-            : {}),
         })),
       });
 
@@ -655,10 +542,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
       }
       setBorradorRestaurado(false);
       setCantidadPorProducto({});
-      setPreciosEspecialesState(null);
-      setUsarTarifaEspecial(false);
-      setModalTarifaEspecialAbierto(false);
-      setPreciosEditadosAdmin({});
       setRegistradoPorNombre('');
       setObservaciones('');
       setClienteSeleccionado(null);
@@ -889,51 +772,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
               <span>Resumen</span>
             </button>
           </div>
-
-          {/* Interruptor Siempre Visible de Tarifas Especiales */}
-          {tieneTarifasCliente && (
-            <div className="border-t border-slate-200 bg-slate-50/95 px-3 py-2 sm:px-4">
-              <button
-                type="button"
-                onClick={() => setUsarTarifaEspecial((prev) => !prev)}
-                aria-pressed={usarTarifaEspecial}
-                className={`touch-manipulation flex min-h-[42px] w-full flex-wrap items-center justify-between gap-2 rounded-xl border-2 px-3 py-1.5 text-left transition active:scale-[0.99] ${
-                  usarTarifaEspecial
-                    ? 'border-emerald-500 bg-emerald-50 text-emerald-950 shadow-2xs'
-                    : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200/70'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
-                      usarTarifaEspecial
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-300 text-slate-700'
-                    }`}
-                  >
-                    <Tag className="h-3.5 w-3.5" strokeWidth={2.3} />
-                  </span>
-                  <span className="font-mono text-xs font-black uppercase tracking-tight">
-                    {usarTarifaEspecial
-                      ? `Tarifas Especiales: ACTIVADAS (${cantidadTarifasCliente} prod.)`
-                      : `Tarifas Especiales: DESACTIVADAS - Precio Normal (${cantidadTarifasCliente} disp.)`}
-                  </span>
-                </div>
-
-                <span
-                  className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-black uppercase ${
-                    usarTarifaEspecial
-                      ? 'bg-[#FFCD00] text-slate-950'
-                      : 'bg-white text-slate-800 ring-1 ring-slate-300'
-                  }`}
-                >
-                  {usarTarifaEspecial
-                    ? 'Cambiar a normal'
-                    : 'Activar especiales'}
-                </span>
-              </button>
-            </div>
-          )}
         </header>
 
         {/* ==================================================================
@@ -1309,29 +1147,11 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                         : cantidadIngresada;
                       const requiereProduccion = producto.requiere_produccion;
                       const tieneCantidad = cantidadIngresada > 0;
-                      const precioEspecialCard = usarTarifaEspecial
-                        ? preciosEspeciales[producto.id_producto]
-                        : undefined;
-                      const precioAdminCard = esAdmin
-                        ? preciosEditadosAdmin[producto.id_producto]
-                        : undefined;
-                      const esPrecioAdminCard =
-                        precioAdminCard !== undefined &&
-                        Number.isFinite(precioAdminCard);
-                      const esTarifaEspecialCard =
-                        !esPrecioAdminCard &&
-                        precioEspecialCard !== undefined &&
-                        Number.isFinite(precioEspecialCard);
-                      const precioKiloEfectivo = esPrecioAdminCard
-                        ? precioAdminCard
-                        : esTarifaEspecialCard
-                          ? precioEspecialCard
-                          : producto.precio_kilo_bs;
                       const precioPorUnidad = Number(
-                        (precioKiloEfectivo * pesoUnidad).toFixed(2)
+                        (producto.precio_kilo_bs * pesoUnidad).toFixed(2)
                       );
                       const subtotalProducto = Number(
-                        (kilosEquivalentes * precioKiloEfectivo).toFixed(2)
+                        (kilosEquivalentes * producto.precio_kilo_bs).toFixed(2)
                       );
 
                       return (
@@ -1410,23 +1230,13 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                               )}
 
                               <div className="flex flex-wrap items-center gap-2">
-                                {esTarifaEspecialCard && (
-                                  <span className="rounded border border-amber-300 bg-[#FFCD00]/50 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase text-slate-950">
-                                    Tarifa Especial
-                                  </span>
-                                )}
-                                {esPrecioAdminCard && (
-                                  <span className="rounded border border-sky-300 bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-black uppercase text-sky-950">
-                                    Precio Ajustado
-                                  </span>
-                                )}
                                 {esUnidad ? (
                                   <span className="whitespace-nowrap font-mono text-sm font-extrabold tabular-nums text-slate-900">
                                     {formatearBs(precioPorUnidad)} / unid.
                                   </span>
                                 ) : (
                                   <span className="whitespace-nowrap font-mono text-sm font-extrabold tabular-nums text-slate-900">
-                                    {formatearBs(precioKiloEfectivo)}/kg
+                                    {formatearBs(producto.precio_kilo_bs)}/kg
                                   </span>
                                 )}
                                 {tieneCantidad && (
@@ -1783,56 +1593,9 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                                   ? `${linea.unidades} unid. · ${linea.kilos_estimados.toFixed(3)} kg`
                                   : `${linea.kilos_estimados} kg`}
                               </span>
-                              {esAdmin ? (
-                                <label className="inline-flex items-center gap-1 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5">
-                                  <span className="text-[10px] font-bold text-slate-500">
-                                    Bs.
-                                  </span>
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    inputMode="decimal"
-                                    aria-label={`Precio por kilo de ${linea.nombre_producto}`}
-                                    value={linea.precio_kilo_bs}
-                                    onChange={(e) => {
-                                      const val = Number.parseFloat(
-                                        e.target.value.replace(',', '.')
-                                      );
-                                      setPreciosEditadosAdmin((prev) => {
-                                        if (
-                                          e.target.value.trim() === '' ||
-                                          !Number.isFinite(val) ||
-                                          val < 0
-                                        ) {
-                                          const next = { ...prev };
-                                          delete next[linea.id_producto];
-                                          return next;
-                                        }
-                                        return {
-                                          ...prev,
-                                          [linea.id_producto]: Number(
-                                            val.toFixed(2)
-                                          ),
-                                        };
-                                      });
-                                    }}
-                                    className="w-16 bg-transparent text-right font-mono text-[11px] font-black text-slate-950 focus:outline-none"
-                                  />
-                                  <span className="text-[10px] font-bold text-slate-500">
-                                    /kg
-                                  </span>
-                                </label>
-                              ) : (
-                                <span>
-                                  × {formatearBs(linea.precio_kilo_bs)}/kg
-                                </span>
-                              )}
-                              {linea.es_tarifa_especial && (
-                                <span className="rounded border border-amber-300 bg-[#FFCD00]/50 px-1 text-[9px] font-black text-slate-950">
-                                  TARIFA ESPECIAL
-                                </span>
-                              )}
+                              <span>
+                                × {formatearBs(linea.precio_kilo_bs)}/kg
+                              </span>
                               {linea.requiere_produccion && (
                                 <span className="rounded bg-red-100 px-1 text-[9px] font-black text-[#C8102E]">
                                   REQ. PROD.
@@ -2246,81 +2009,6 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
           </div>
         </div>
       )}
-
-      {/* Modal de Confirmación Explícita de Tarifas Especiales del Cliente */}
-      {modalTarifaEspecialAbierto &&
-        clienteSeleccionado &&
-        cantidadTarifasCliente > 0 && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="modal-tarifa-especial-titulo"
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-xs sm:items-center sm:p-4"
-          >
-            <div className="relative w-full max-w-md overflow-hidden rounded-t-3xl border-2 border-slate-200 bg-white shadow-2xl sm:rounded-2xl">
-              <PlantCardHeaderStrip />
-
-              <div className="space-y-4 p-5 sm:p-6">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 border-amber-300 bg-[#FFCD00]/35 text-[#C8102E]">
-                    <Tag className="h-6 w-6" strokeWidth={2.4} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <span className="inline-block rounded bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-black uppercase tracking-wider text-amber-950">
-                      {cantidadTarifasCliente}{' '}
-                      {cantidadTarifasCliente === 1
-                        ? 'producto con tarifa especial'
-                        : 'productos con tarifa especial'}
-                    </span>
-                    <h3
-                      id="modal-tarifa-especial-titulo"
-                      className="mt-1.5 text-base font-black leading-snug text-slate-950 sm:text-lg"
-                    >
-                      Este cliente tiene Tarifas Especiales acordadas
-                    </h3>
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
-                  <p className="font-extrabold text-slate-900">
-                    {clienteSeleccionado.codigo_cliente_sac} —{' '}
-                    {clienteSeleccionado.nombre_comercial}
-                  </p>
-                  <p className="mt-1 font-medium text-slate-600">
-                    ¿Deseas aplicar los precios especiales para este pedido?
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUsarTarifaEspecial(true);
-                      setModalTarifaEspecialAbierto(false);
-                      setPasoActivo('catalogo');
-                    }}
-                    className="touch-manipulation flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl border-b-4 border-emerald-900 bg-emerald-600 px-4 text-sm font-black text-white shadow-sm transition hover:bg-emerald-700 active:translate-y-[1px]"
-                  >
-                    <CheckCircle2 className="h-5 w-5 text-[#FFCD00]" />
-                    <span>Sí, aplicar precios especiales</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUsarTarifaEspecial(false);
-                      setModalTarifaEspecialAbierto(false);
-                      setPasoActivo('catalogo');
-                    }}
-                    className="touch-manipulation flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white px-4 text-sm font-extrabold text-slate-800 transition hover:bg-slate-100 active:scale-[0.99]"
-                  >
-                    <span>No, usar precios normales</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
 
       {/* Modal Táctil de Creación Rápida de Cliente */}
       <ModalNuevoCliente

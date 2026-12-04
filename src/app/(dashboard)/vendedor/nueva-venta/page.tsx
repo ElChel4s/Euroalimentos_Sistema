@@ -189,7 +189,6 @@ async function NuevaVentaContent() {
         codigoVendedor={codigoVendedor}
         metaDiariaKilos={metaDiariaKilos}
         esCuentaCompartida={Boolean(usuario.es_cuenta_compartida)}
-        esAdmin={usuario.rol === 'ADMINISTRADOR'}
       />
     </div>
   );

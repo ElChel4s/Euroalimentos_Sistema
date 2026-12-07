@@ -8,7 +8,9 @@ import {
 } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
+  AlcanceReglaComision,
   EstadoPedidoEnum,
+  ReglaComisionCliente,
   RolUsuarioEnum,
   TipoMovimientoEnum,
   TipoVenta,
@@ -959,7 +961,7 @@ async function asegurarPerfilCtiUsuario(
       {
         id_usuario: idUsuario,
         codigo_vendedor: `VND-${String(idUsuario).padStart(3, '0')}`,
-        porcentaje_comision: 0,
+        porcentaje_comision: 2,
         meta_diaria_kilos: 150,
         permite_venta_sin_stock: true,
       },
@@ -1375,10 +1377,12 @@ export async function habilitarCambioClaveUsuarioAction(
   const dbClient = hasSupabaseAdminEnv()
     ? createAdminClient()
     : await createClient();
-  const { error } = await dbClient
+  const { data: updatedRow, error } = await dbClient
     .from('usuarios')
     .update({ requiere_cambio_clave: Boolean(habilitar) })
-    .eq('id_usuario', id_usuario);
+    .eq('id_usuario', id_usuario)
+    .select('id_usuario, requiere_cambio_clave')
+    .maybeSingle<{ id_usuario: number; requiere_cambio_clave: boolean }>();
 
   if (error) {
     const msgLower = (error.message ?? '').toLowerCase();
@@ -1392,7 +1396,16 @@ export async function habilitarCambioClaveUsuarioAction(
     return { ok: false, error: error.message };
   }
 
+  if (!updatedRow) {
+    return {
+      ok: false,
+      error:
+        'No se pudo actualizar el usuario (permiso RLS insuficiente o usuario inexistente). Verifica SUPABASE_SERVICE_ROLE_KEY.',
+    };
+  }
+
   revalidatePath('/admin/catalogo');
+  revalidatePath('/cambiar-clave');
   return { ok: true };
 }
 
@@ -2714,5 +2727,199 @@ export async function obtenerHistorialPreciosProductoAction(
   });
 
   return { ok: true, historial };
+}
+
+// ============================================================================
+// REGLAS DE COMISIÓN POR CLIENTE (`public.reglas_comision_cliente`)
+// ============================================================================
+
+export interface CrearReglaComisionClienteInput {
+  id_cliente: number;
+  alcance: AlcanceReglaComision;
+  id_categoria?: number | null;
+  id_producto?: number | null;
+  porcentaje_comision: number;
+  motivo?: string | null;
+}
+
+export async function crearReglaComisionClienteAction(
+  input: CrearReglaComisionClienteInput
+): Promise<
+  | { ok: true; regla: ReglaComisionCliente; desactivadasIds: number[] }
+  | { ok: false; error: string }
+> {
+  const actor = await getUsuarioConPerfilActivo();
+  if (!actor || actor.rol !== 'ADMINISTRADOR') {
+    return {
+      ok: false,
+      error: 'Solo un ADMINISTRADOR puede gestionar reglas de comisión.',
+    };
+  }
+
+  if (!Number.isInteger(input.id_cliente) || input.id_cliente <= 0) {
+    return { ok: false, error: 'Identificador de cliente inválido.' };
+  }
+
+  const alcance: AlcanceReglaComision =
+    input.alcance === 'CATEGORIA' || input.alcance === 'PRODUCTO'
+      ? input.alcance
+      : 'TODOS';
+
+  const idCategoria =
+    alcance === 'CATEGORIA' && input.id_categoria
+      ? Number(input.id_categoria)
+      : null;
+  const idProducto =
+    alcance === 'PRODUCTO' && input.id_producto
+      ? Number(input.id_producto)
+      : null;
+
+  if (alcance === 'CATEGORIA' && (!idCategoria || idCategoria <= 0)) {
+    return {
+      ok: false,
+      error: 'Selecciona una categoría para la regla de comisión.',
+    };
+  }
+
+  if (alcance === 'PRODUCTO' && (!idProducto || idProducto <= 0)) {
+    return {
+      ok: false,
+      error: 'Selecciona un producto para la regla de comisión.',
+    };
+  }
+
+  const porcentaje = Number(Number(input.porcentaje_comision ?? 0).toFixed(2));
+  if (!Number.isFinite(porcentaje) || porcentaje < 0 || porcentaje > 100) {
+    return {
+      ok: false,
+      error: 'El porcentaje de comisión debe estar entre 0% y 100%.',
+    };
+  }
+
+  const dbClient = hasSupabaseAdminEnv()
+    ? createAdminClient()
+    : await createClient();
+
+  // Desactivar regla previa activa con el mismo alcance y objetivo para evitar duplicados
+  let prevQuery = dbClient
+    .from('reglas_comision_cliente')
+    .select('id_regla')
+    .eq('id_cliente', input.id_cliente)
+    .eq('alcance', alcance)
+    .eq('activo', true);
+
+  if (alcance === 'CATEGORIA' && idCategoria) {
+    prevQuery = prevQuery.eq('id_categoria', idCategoria);
+  } else if (alcance === 'PRODUCTO' && idProducto) {
+    prevQuery = prevQuery.eq('id_producto', idProducto);
+  }
+
+  const { data: prevRows, error: prevErr } = await prevQuery;
+  if (prevErr) {
+    const msgLower = (prevErr.message ?? '').toLowerCase();
+    if (
+      prevErr.code === '42P01' ||
+      prevErr.code === 'PGRST205' ||
+      msgLower.includes('reglas_comision_cliente')
+    ) {
+      return {
+        ok: false,
+        error:
+          'Falta la tabla reglas_comision_cliente. Ejecuta supabase/migrations/reglas_comision_cliente.sql en Supabase.',
+      };
+    }
+    return { ok: false, error: prevErr.message };
+  }
+
+  const desactivadasIds = ((prevRows ?? []) as { id_regla: number }[]).map((r) =>
+    Number(r.id_regla)
+  );
+  if (desactivadasIds.length > 0) {
+    await dbClient
+      .from('reglas_comision_cliente')
+      .update({ activo: false })
+      .in('id_regla', desactivadasIds);
+  }
+
+  const { data, error } = await dbClient
+    .from('reglas_comision_cliente')
+    .insert({
+      id_cliente: input.id_cliente,
+      alcance,
+      id_categoria: idCategoria,
+      id_producto: idProducto,
+      porcentaje_comision: porcentaje,
+      motivo: input.motivo?.trim() || null,
+      activo: true,
+    })
+    .select(
+      'id_regla, id_cliente, alcance, id_categoria, id_producto, porcentaje_comision, motivo, activo, creado_en'
+    )
+    .maybeSingle();
+
+  if (error || !data) {
+    return {
+      ok: false,
+      error: error?.message || 'No se pudo guardar la regla de comisión.',
+    };
+  }
+
+  revalidatePath('/admin/catalogo');
+  revalidatePath('/admin/clientes');
+  revalidatePath('/vendedor');
+
+  return {
+    ok: true,
+    desactivadasIds,
+    regla: {
+      id_regla: Number(data.id_regla),
+      id_cliente: Number(data.id_cliente),
+      alcance:
+        data.alcance === 'CATEGORIA' || data.alcance === 'PRODUCTO'
+          ? data.alcance
+          : 'TODOS',
+      id_categoria:
+        data.id_categoria !== null ? Number(data.id_categoria) : null,
+      id_producto: data.id_producto !== null ? Number(data.id_producto) : null,
+      porcentaje_comision: Number(data.porcentaje_comision ?? 0),
+      motivo: data.motivo ? String(data.motivo) : null,
+      activo: Boolean(data.activo),
+      creado_en: data.creado_en ? String(data.creado_en) : null,
+    },
+  };
+}
+
+export async function desactivarReglaComisionClienteAction(
+  id_regla: number
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const actor = await getUsuarioConPerfilActivo();
+  if (!actor || actor.rol !== 'ADMINISTRADOR') {
+    return {
+      ok: false,
+      error: 'Solo un ADMINISTRADOR puede eliminar reglas de comisión.',
+    };
+  }
+
+  if (!Number.isInteger(id_regla) || id_regla <= 0) {
+    return { ok: false, error: 'Identificador de regla inválido.' };
+  }
+
+  const dbClient = hasSupabaseAdminEnv()
+    ? createAdminClient()
+    : await createClient();
+
+  const { error } = await dbClient
+    .from('reglas_comision_cliente')
+    .update({ activo: false })
+    .eq('id_regla', id_regla);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  revalidatePath('/admin/catalogo');
+  revalidatePath('/admin/clientes');
+  revalidatePath('/vendedor');
+  return { ok: true };
 }
 

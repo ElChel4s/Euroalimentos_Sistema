@@ -16,7 +16,9 @@ import {
 } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
+  AlcanceReglaComision,
   FormatoProductoEnum,
+  ReglaComisionCliente,
   TipoVenta,
   UnidadMedidaEnum,
 } from '@/types/database.types';
@@ -72,7 +74,23 @@ interface ClienteQueryRaw {
   activo: boolean;
 }
 
-async function AdminCatalogoContent() {
+interface ReglaComisionQueryRaw {
+  id_regla: number;
+  id_cliente: number;
+  alcance: string;
+  id_categoria: number | null;
+  id_producto: number | null;
+  porcentaje_comision: number;
+  motivo: string | null;
+  activo: boolean;
+  creado_en: string | null;
+}
+
+async function AdminCatalogoContent({
+  tabInicial,
+}: {
+  tabInicial: 'CHORIZOS' | 'USUARIOS' | 'CLIENTES';
+}) {
   const usuario = await requireRolesUsuario(['ADMINISTRADOR']);
 
   const supabase = await createClient();
@@ -80,30 +98,43 @@ async function AdminCatalogoContent() {
     ? createSupabaseAdminClient()
     : supabase;
 
-  const [productosRes, categoriasRes, usuariosRes, zonasRes, clientesRes] =
-    await Promise.all([
-      dbClient
-        .from('productos')
-        .select(
-          'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, costo_unitario_bs, stock_minimo_alerta, stock_fisico_kilos, stock_disponible_kilos, activo, producto_categorias(id_categoria)'
-        )
-        .order('id_producto', { ascending: true }),
-      dbClient
-        .from('categorias_producto')
-        .select('id_categoria, nombre_categoria')
-        .order('nombre_categoria', { ascending: true }),
-      listarUsuariosAdminAction(),
-      dbClient
-        .from('zonas_mercado')
-        .select('id_zona, nombre_zona, ciudad, activo')
-        .order('nombre_zona', { ascending: true }),
-      dbClient
-        .from('clientes')
-        .select(
-          'id_cliente, codigo_cliente_sac, nombre_comercial, razon_social, nit_ci, telefono, direccion, id_zona, localidad, forma_pago_habitual, plazo_dias, limite_credito_bs, regla_cortesia_habitual, observaciones, activo'
-        )
-        .order('id_cliente', { ascending: false }),
-    ]);
+  const [
+    productosRes,
+    categoriasRes,
+    usuariosRes,
+    zonasRes,
+    clientesRes,
+    reglasComisionRes,
+  ] = await Promise.all([
+    dbClient
+      .from('productos')
+      .select(
+        'id_producto, codigo_sku, id_categoria, nombre_producto, formato, unidad_medida, peso_unidad_kilos, precio_kilo_bs, costo_unitario_bs, stock_minimo_alerta, stock_fisico_kilos, stock_disponible_kilos, activo, producto_categorias(id_categoria)'
+      )
+      .order('id_producto', { ascending: true }),
+    dbClient
+      .from('categorias_producto')
+      .select('id_categoria, nombre_categoria')
+      .order('nombre_categoria', { ascending: true }),
+    listarUsuariosAdminAction(),
+    dbClient
+      .from('zonas_mercado')
+      .select('id_zona, nombre_zona, ciudad, activo')
+      .order('nombre_zona', { ascending: true }),
+    dbClient
+      .from('clientes')
+      .select(
+        'id_cliente, codigo_cliente_sac, nombre_comercial, razon_social, nit_ci, telefono, direccion, id_zona, localidad, forma_pago_habitual, plazo_dias, limite_credito_bs, regla_cortesia_habitual, observaciones, activo'
+      )
+      .order('id_cliente', { ascending: false }),
+    dbClient
+      .from('reglas_comision_cliente')
+      .select(
+        'id_regla, id_cliente, alcance, id_categoria, id_producto, porcentaje_comision, motivo, activo, creado_en'
+      )
+      .eq('activo', true)
+      .order('id_regla', { ascending: false }),
+  ]);
 
   const primerError =
     productosRes.error?.message ??
@@ -210,6 +241,36 @@ async function AdminCatalogoContent() {
     activo: Boolean(c.activo),
   }));
 
+  let reglasComisionTablaPendiente = false;
+  let reglasComision: ReglaComisionCliente[] = [];
+
+  if (reglasComisionRes.error) {
+    const msgLower = (reglasComisionRes.error.message ?? '').toLowerCase();
+    if (
+      reglasComisionRes.error.code === '42P01' ||
+      reglasComisionRes.error.code === 'PGRST205' ||
+      msgLower.includes('reglas_comision_cliente')
+    ) {
+      reglasComisionTablaPendiente = true;
+    }
+  } else {
+    reglasComision = (
+      (reglasComisionRes.data ?? []) as ReglaComisionQueryRaw[]
+    ).map((r) => ({
+      id_regla: Number(r.id_regla),
+      id_cliente: Number(r.id_cliente),
+      alcance: (r.alcance === 'CATEGORIA' || r.alcance === 'PRODUCTO'
+        ? r.alcance
+        : 'TODOS') as AlcanceReglaComision,
+      id_categoria: r.id_categoria !== null ? Number(r.id_categoria) : null,
+      id_producto: r.id_producto !== null ? Number(r.id_producto) : null,
+      porcentaje_comision: Number(r.porcentaje_comision ?? 0),
+      motivo: r.motivo ?? null,
+      activo: Boolean(r.activo),
+      creado_en: r.creado_en ?? null,
+    }));
+  }
+
   return (
     <CatalogoAdminClient
       productosIniciales={productos}
@@ -217,20 +278,36 @@ async function AdminCatalogoContent() {
       usuariosIniciales={usuariosRes.usuarios}
       zonasIniciales={zonas}
       clientesIniciales={clientes}
+      reglasComisionIniciales={reglasComision}
+      reglasComisionTablaPendiente={reglasComisionTablaPendiente}
+      tabInicial={tabInicial}
       usuarioActualId={usuario.id_usuario}
       migracionPendiente={usuariosRes.migracionPendiente}
     />
   );
 }
 
-export default function AdminCatalogoPage() {
+export default async function AdminCatalogoPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const sp = await searchParams;
+  const rawTab = (sp.tab ?? '').toUpperCase();
+  const tabInicial: 'CHORIZOS' | 'USUARIOS' | 'CLIENTES' =
+    rawTab === 'USUARIOS'
+      ? 'USUARIOS'
+      : rawTab === 'CLIENTES'
+        ? 'CLIENTES'
+        : 'CHORIZOS';
+
   return (
     <Suspense
       fallback={
         <ModuleLoadingSkeleton modulo="Cargando gestión maestra del sistema..." />
       }
     >
-      <AdminCatalogoContent />
+      <AdminCatalogoContent tabInicial={tabInicial} />
     </Suspense>
   );
 }

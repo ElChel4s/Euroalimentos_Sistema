@@ -18,6 +18,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  TrendingUp,
   Truck,
   UserCheck,
 } from 'lucide-react';
@@ -421,6 +422,12 @@ const CharcuteriePatternBg: React.FC<{ variant?: 'crimson' | 'light' }> = ({
 const RUTAS_POR_ROL: Record<RolUsuarioEnum, NavItemConfig[]> = {
   VENDEDOR: [
     {
+      label: 'Inicio y Comisiones',
+      shortLabel: 'Inicio',
+      href: '/vendedor',
+      icon: TrendingUp,
+    },
+    {
       label: 'Nueva Preventa',
       shortLabel: 'Preventa',
       href: '/vendedor/nueva-venta',
@@ -591,11 +598,20 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     pendingNav && pendingNav.fromPath === pathname
       ? pendingNav.targetPath
       : pathname;
-  const isRouteActive = (href: string) =>
-    optimisticPath === href || optimisticPath.startsWith(`${href}/`);
+  const matchesRoute = (href: string) => {
+    const hasMoreSpecificSibling = navItems.some(
+      (other) =>
+        other.href !== href &&
+        other.href.startsWith(`${href}/`) &&
+        (optimisticPath === other.href ||
+          optimisticPath.startsWith(`${other.href}/`))
+    );
+    if (hasMoreSpecificSibling) return false;
+    return optimisticPath === href || optimisticPath.startsWith(`${href}/`);
+  };
+  const isRouteActive = (href: string) => matchesRoute(href);
   const isRouteLoading = (href: string) =>
-    optimisticPath !== pathname &&
-    (optimisticPath === href || optimisticPath.startsWith(`${href}/`));
+    optimisticPath !== pathname && matchesRoute(href);
 
   const handleNavClick = (href: string) => {
     if (href !== pathname) {

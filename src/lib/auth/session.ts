@@ -28,6 +28,7 @@ interface UsuarioBaseRaw {
   es_cuenta_compartida: boolean | null;
   rol: RolUsuarioEnum;
   activo: boolean;
+  requiere_cambio_clave?: boolean | null;
   creado_en: string;
 }
 
@@ -41,6 +42,7 @@ const USUARIO_BASE_SELECT = `
   es_cuenta_compartida,
   rol,
   activo,
+  requiere_cambio_clave,
   creado_en
 `;
 
@@ -91,7 +93,7 @@ async function cargarPerfilHeredadoTolerante(
             {
               id_usuario: idUsuario,
               codigo_vendedor: `VND-${String(idUsuario).padStart(3, '0')}`,
-              porcentaje_comision: 0,
+              porcentaje_comision: 2,
               meta_diaria_kilos: 150,
               permite_venta_sin_stock: true,
             },
@@ -285,6 +287,7 @@ export const getUsuarioConPerfilActivo = cache(
         nombre_completo?: string;
         rol?: RolUsuarioEnum;
         activo?: boolean;
+        requiere_cambio_clave?: boolean;
       };
       if (
         parsed.encontrado &&
@@ -302,6 +305,7 @@ export const getUsuarioConPerfilActivo = cache(
           es_cuenta_compartida: false,
           rol: parsed.rol,
           activo: true,
+          requiere_cambio_clave: Boolean(parsed.requiere_cambio_clave),
           creado_en: new Date().toISOString(),
         };
         error = null;
@@ -329,6 +333,7 @@ export const getUsuarioConPerfilActivo = cache(
       es_cuenta_compartida: Boolean(data.es_cuenta_compartida),
       rol: data.rol,
       activo: data.activo,
+      requiere_cambio_clave: Boolean(data.requiere_cambio_clave),
       creado_en: data.creado_en,
       ...perfiles,
     };

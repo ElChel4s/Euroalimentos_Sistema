@@ -418,3 +418,22 @@ export interface ProductoCategoria {
   id_producto: number;
   id_categoria: number;
 }
+
+// ============================================================================
+// REGLAS DE COMISIÓN POR CLIENTE
+// ============================================================================
+
+export type AlcanceReglaComision = 'TODOS' | 'CATEGORIA' | 'PRODUCTO';
+
+/** `public.reglas_comision_cliente` */
+export interface ReglaComisionCliente {
+  id_regla: number;
+  id_cliente: number;
+  alcance: AlcanceReglaComision;
+  id_categoria: number | null;
+  id_producto: number | null;
+  porcentaje_comision: number;
+  motivo: string | null;
+  activo: boolean;
+  creado_en: string | null;
+}

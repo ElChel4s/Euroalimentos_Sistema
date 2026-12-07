@@ -1,7 +1,7 @@
 import type { RolUsuarioEnum } from '@/types/database.types';
 
 export const ROLE_HOME_ROUTES: Record<RolUsuarioEnum, string> = {
-  VENDEDOR: '/vendedor/nueva-venta',
+  VENDEDOR: '/vendedor',
   DESPACHADOR: '/despacho',
   PRODUCCION: '/produccion/lotes',
   REPARTIDOR: '/repartidor',

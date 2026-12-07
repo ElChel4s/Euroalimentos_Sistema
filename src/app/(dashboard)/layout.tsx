@@ -16,6 +16,10 @@ async function DashboardAuthBoundary({
     redirect('/login');
   }
 
+  if (usuario.requiere_cambio_clave) {
+    redirect('/cambiar-clave');
+  }
+
   const headerStore = await headers();
   const pathname = headerStore.get('x-pathname');
   if (pathname && !isRouteAllowedForRole(usuario.rol, pathname)) {

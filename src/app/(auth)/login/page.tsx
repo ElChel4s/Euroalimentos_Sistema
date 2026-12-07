@@ -27,6 +27,9 @@ async function LoginSessionGate() {
   const usuarioActivo = await getUsuarioConPerfilActivo();
 
   if (usuarioActivo) {
+    if (usuarioActivo.requiere_cambio_clave) {
+      redirect('/cambiar-clave');
+    }
     redirect(getRoleHomeRoute(usuarioActivo.rol));
   }
 

@@ -104,14 +104,16 @@ export async function updateSession(request: NextRequest) {
   const isProtectedRoute = PROTECTED_ROUTES.some(
     (route) => pathname === route || pathname.startsWith(`${route}/`)
   );
+  const isCambiarClaveRoute =
+    pathname === '/cambiar-clave' || pathname.startsWith('/cambiar-clave/');
 
   if (!user) {
-    if (isProtectedRoute) {
+    if (isProtectedRoute || isCambiarClaveRoute) {
       return redirectWithSessionCookies(
         request,
         '/login',
         supabaseResponse,
-        pathname
+        isProtectedRoute ? pathname : undefined
       );
     }
     if (pathname === '/') {
@@ -120,41 +122,52 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // Fuente de verdad del rol: `public.usuarios` (no confiar ciegamente en user_metadata cacheado)
+  // Fuente de verdad del rol y flag de cambio de clave: `public.usuarios`
   let rol: RolUsuarioEnum | null = null;
   let cuentaInactiva = false;
+  let requiereCambioClave = false;
 
   try {
     const dbClient = hasSupabaseAdminEnv()
       ? createSupabaseAdminClient()
       : supabase;
 
-    const { data: userRow } = await dbClient
+    const { data: userRow, error: userRowErr } = await dbClient
       .from('usuarios')
-      .select('rol, activo')
+      .select('rol, activo, requiere_cambio_clave')
       .eq('auth_id', user.id)
-      .maybeSingle<{ rol: RolUsuarioEnum; activo: boolean }>();
+      .maybeSingle<{
+        rol: RolUsuarioEnum;
+        activo: boolean;
+        requiere_cambio_clave?: boolean | null;
+      }>();
 
     if (userRow) {
       if (!userRow.activo) {
         cuentaInactiva = true;
       } else if (VALID_ROLES.has(userRow.rol)) {
         rol = userRow.rol;
+        requiereCambioClave = Boolean(userRow.requiere_cambio_clave);
       }
-    } else if (user.email) {
-      const usernameFromEmail = user.email.split('@')[0]?.trim().toLowerCase();
+    } else if (userRowErr || !userRow) {
+      const usernameFromEmail = user.email?.split('@')[0]?.trim().toLowerCase();
       if (usernameFromEmail) {
         const { data: byUsername } = await dbClient
           .from('usuarios')
-          .select('rol, activo')
+          .select('rol, activo, requiere_cambio_clave')
           .ilike('username', usernameFromEmail)
-          .maybeSingle<{ rol: RolUsuarioEnum; activo: boolean }>();
+          .maybeSingle<{
+            rol: RolUsuarioEnum;
+            activo: boolean;
+            requiere_cambio_clave?: boolean | null;
+          }>();
 
         if (byUsername) {
           if (!byUsername.activo) {
             cuentaInactiva = true;
           } else if (VALID_ROLES.has(byUsername.rol)) {
             rol = byUsername.rol;
+            requiereCambioClave = Boolean(byUsername.requiere_cambio_clave);
           }
         }
       }
@@ -174,17 +187,28 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
+  if (requiereCambioClave) {
+    if (!isCambiarClaveRoute) {
+      return redirectWithSessionCookies(
+        request,
+        '/cambiar-clave',
+        supabaseResponse
+      );
+    }
+    return supabaseResponse;
+  }
+
   if (rol) {
     const homeRoute = getRoleHomeRoute(rol);
 
-    if (pathname === '/' || pathname === '/login') {
+    if (pathname === '/' || pathname === '/login' || isCambiarClaveRoute) {
       return redirectWithSessionCookies(request, homeRoute, supabaseResponse);
     }
 
     if (isProtectedRoute && !isRouteAllowedForRole(rol, pathname)) {
       return redirectWithSessionCookies(request, homeRoute, supabaseResponse);
     }
-  } else if (pathname === '/') {
+  } else if (pathname === '/' || isCambiarClaveRoute) {
     return redirectWithSessionCookies(request, '/login', supabaseResponse);
   }
 

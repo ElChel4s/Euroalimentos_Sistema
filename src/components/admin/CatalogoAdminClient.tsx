@@ -18,13 +18,17 @@ import {
   MapPin,
   Package,
   Pencil,
+  Percent,
   Plus,
   Search,
   Store,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
 import {
+  crearReglaComisionClienteAction,
+  desactivarReglaComisionClienteAction,
   guardarClienteAction,
   guardarProductoAction,
   guardarUsuarioAction,
@@ -43,6 +47,8 @@ import {
   type ZonaMercadoAdminRow,
 } from '@/actions/admin.actions';
 import type {
+  AlcanceReglaComision,
+  ReglaComisionCliente,
   RolUsuarioEnum,
   TipoVenta,
   UnidadMedidaEnum,
@@ -56,6 +62,9 @@ export interface CatalogoAdminClientProps {
   usuariosIniciales: UsuarioSistemaAdminRow[];
   zonasIniciales: ZonaMercadoAdminRow[];
   clientesIniciales: ClienteSacAdminRow[];
+  reglasComisionIniciales?: ReglaComisionCliente[];
+  reglasComisionTablaPendiente?: boolean;
+  tabInicial?: 'CHORIZOS' | 'USUARIOS' | 'CLIENTES';
   usuarioActualId: number;
   migracionPendiente?: boolean;
 }
@@ -211,6 +220,9 @@ export function CatalogoAdminClient({
   usuariosIniciales,
   zonasIniciales,
   clientesIniciales,
+  reglasComisionIniciales = [],
+  reglasComisionTablaPendiente = false,
+  tabInicial = 'CHORIZOS',
   usuarioActualId,
   migracionPendiente = false,
 }: CatalogoAdminClientProps) {
@@ -223,10 +235,13 @@ export function CatalogoAdminClient({
   const [zonas, setZonas] = useState<ZonaMercadoAdminRow[]>(zonasIniciales);
   const [clientes, setClientes] =
     useState<ClienteSacAdminRow[]>(clientesIniciales);
+  const [reglasComision, setReglasComision] = useState<ReglaComisionCliente[]>(
+    reglasComisionIniciales
+  );
 
   const [tabActiva, setTabActiva] = useState<
     'CHORIZOS' | 'USUARIOS' | 'CLIENTES'
-  >('CHORIZOS');
+  >(tabInicial);
   const [guardandoGlobal, setGuardandoGlobal] = useState(false);
 
   const [toastMsg, setToastMsg] = useState<{
@@ -389,6 +404,58 @@ export function CatalogoAdminClient({
   >([]);
   const [cargandoHistorialPrecios, setCargandoHistorialPrecios] =
     useState(false);
+
+  // Reglas de Comisión por Cliente
+  const [guardandoReglaComision, setGuardandoReglaComision] = useState(false);
+  const [formReglaComision, setFormReglaComision] = useState<{
+    alcance: AlcanceReglaComision;
+    id_categoria: string;
+    id_producto: string;
+    porcentaje_comision: string;
+    motivo: string;
+  }>({
+    alcance: 'TODOS',
+    id_categoria: String(categoriasIniciales[0]?.id_categoria ?? ''),
+    id_producto: String(
+      productosIniciales.find((p) => p.activo)?.id_producto ??
+        productosIniciales[0]?.id_producto ??
+        ''
+    ),
+    porcentaje_comision: '0',
+    motivo: '',
+  });
+
+  const reglasCountPorCliente = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const r of reglasComision) {
+      if (!r.activo) continue;
+      map.set(r.id_cliente, (map.get(r.id_cliente) ?? 0) + 1);
+    }
+    return map;
+  }, [reglasComision]);
+
+  const categoriaNombrePorId = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const cat of categoriasIniciales) {
+      map.set(cat.id_categoria, cat.nombre_categoria);
+    }
+    return map;
+  }, [categoriasIniciales]);
+
+  const productoPorId = useMemo(() => {
+    const map = new Map<number, ProductoCatalogoAdminRow>();
+    for (const p of productos) {
+      map.set(p.id_producto, p);
+    }
+    return map;
+  }, [productos]);
+
+  const reglasDelClienteEditando = useMemo(() => {
+    if (!cliEditando) return [];
+    return reglasComision.filter(
+      (r) => r.activo && r.id_cliente === cliEditando.id_cliente
+    );
+  }, [reglasComision, cliEditando]);
 
   // ==========================================================================
   // FILTROS Y PAGINACIÓN
@@ -909,7 +976,93 @@ export function CatalogoAdminClient({
       observaciones: cli.observaciones ?? '',
       activo: cli.activo,
     });
+    setFormReglaComision({
+      alcance: 'TODOS',
+      id_categoria: String(categoriasIniciales[0]?.id_categoria ?? ''),
+      id_producto: String(
+        productos.find((p) => p.activo)?.id_producto ??
+          productos[0]?.id_producto ??
+          ''
+      ),
+      porcentaje_comision: '0',
+      motivo: '',
+    });
     setModalCliAbierto(true);
+  };
+
+  const agregarReglaComisionHandler = async () => {
+    if (!cliEditando) return;
+    const pctNum = Number(formReglaComision.porcentaje_comision);
+    if (!Number.isFinite(pctNum) || pctNum < 0 || pctNum > 100) {
+      notificar('Ingresa un porcentaje de comisión válido (0 a 100).', 'warn');
+      return;
+    }
+
+    const idCat =
+      formReglaComision.alcance === 'CATEGORIA'
+        ? Number(formReglaComision.id_categoria)
+        : null;
+    const idProd =
+      formReglaComision.alcance === 'PRODUCTO'
+        ? Number(formReglaComision.id_producto)
+        : null;
+
+    if (formReglaComision.alcance === 'CATEGORIA' && (!idCat || idCat <= 0)) {
+      notificar('Selecciona una categoría válida.', 'warn');
+      return;
+    }
+    if (formReglaComision.alcance === 'PRODUCTO' && (!idProd || idProd <= 0)) {
+      notificar('Selecciona un producto válido.', 'warn');
+      return;
+    }
+
+    setGuardandoReglaComision(true);
+    try {
+      const res = await crearReglaComisionClienteAction({
+        id_cliente: cliEditando.id_cliente,
+        alcance: formReglaComision.alcance,
+        id_categoria: idCat,
+        id_producto: idProd,
+        porcentaje_comision: pctNum,
+        motivo: formReglaComision.motivo.trim() || null,
+      });
+
+      if (!res.ok) {
+        notificar(res.error, 'warn');
+        return;
+      }
+
+      const desactivadasSet = new Set(res.desactivadasIds);
+      setReglasComision((prev) => [
+        res.regla,
+        ...prev.filter((r) => !desactivadasSet.has(r.id_regla)),
+      ]);
+      setFormReglaComision((prev) => ({
+        ...prev,
+        porcentaje_comision: '0',
+        motivo: '',
+      }));
+      notificar('Regla de comisión agregada al cliente.');
+      router.refresh();
+    } finally {
+      setGuardandoReglaComision(false);
+    }
+  };
+
+  const desactivarReglaComisionHandler = async (id_regla: number) => {
+    setGuardandoReglaComision(true);
+    try {
+      const res = await desactivarReglaComisionClienteAction(id_regla);
+      if (!res.ok) {
+        notificar(res.error, 'warn');
+        return;
+      }
+      setReglasComision((prev) => prev.filter((r) => r.id_regla !== id_regla));
+      notificar('Regla de comisión eliminada.');
+      router.refresh();
+    } finally {
+      setGuardandoReglaComision(false);
+    }
   };
 
   const guardarClienteSubmit = async (e: React.FormEvent) => {
@@ -1864,7 +2017,7 @@ export function CatalogoAdminClient({
                               <span>
                                 {u.requiere_cambio_clave
                                   ? 'Cancelar Cambio Clave'
-                                  : 'Habilitar Cambio Clave'}
+                                  : 'Habilitar cambio de contraseña'}
                               </span>
                             </button>
                           </div>
@@ -1963,7 +2116,7 @@ export function CatalogoAdminClient({
                       <span>
                         {u.requiere_cambio_clave
                           ? 'Cancelar Cambio Clave'
-                          : 'Habilitar Cambio Clave'}
+                          : 'Habilitar cambio de contraseña'}
                       </span>
                     </button>
                   </div>
@@ -2194,6 +2347,17 @@ export function CatalogoAdminClient({
                                 Cortesía habitual
                               </span>
                             )}
+                            {(reglasCountPorCliente.get(cli.id_cliente) ?? 0) >
+                              0 && (
+                              <span className="inline-flex items-center gap-1 rounded border border-sky-300 bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-sky-900">
+                                <Percent className="h-3 w-3 text-sky-700" />
+                                {reglasCountPorCliente.get(cli.id_cliente)}{' '}
+                                {(reglasCountPorCliente.get(cli.id_cliente) ??
+                                  0) === 1
+                                  ? 'regla com.'
+                                  : 'reglas com.'}
+                              </span>
+                            )}
                           </div>
                         </td>
 
@@ -2285,6 +2449,15 @@ export function CatalogoAdminClient({
                       <span className="inline-flex items-center gap-1 rounded border border-amber-400 bg-[#FFCD00]/40 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-950">
                         <Gift className="h-3 w-3 text-[#C8102E]" />
                         Cortesía habitual
+                      </span>
+                    )}
+                    {(reglasCountPorCliente.get(cli.id_cliente) ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded border border-sky-300 bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-sky-900">
+                        <Percent className="h-3 w-3 text-sky-700" />
+                        {reglasCountPorCliente.get(cli.id_cliente)}{' '}
+                        {(reglasCountPorCliente.get(cli.id_cliente) ?? 0) === 1
+                          ? 'regla com.'
+                          : 'reglas com.'}
                       </span>
                     )}
                   </div>
@@ -2992,10 +3165,10 @@ export function CatalogoAdminClient({
                       {usuarioConfirmCambioClave.nombre_completo} (@
                       {usuarioConfirmCambioClave.username})
                     </strong>
-                    , en su próximo inicio de sesión en{' '}
-                    <code className="font-mono font-bold">/login</code> el
-                    sistema le permitirá definir su nueva contraseña (mínimo 6
-                    caracteres) sin pedir la clave anterior.
+                    , el usuario será redirigido obligatoriamente a{' '}
+                    <code className="font-mono font-bold">/cambiar-clave</code>{' '}
+                    al iniciar sesión o navegar para definir su nueva contraseña
+                    (mínimo 6 caracteres) antes de operar.
                   </p>
                 )}
               </div>
@@ -3321,6 +3494,240 @@ export function CatalogoAdminClient({
                   placeholder="Notas internas de cobranza, horarios o entrega..."
                   className="w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm text-slate-900 shadow-inner focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
                 />
+              </div>
+
+              {/* Sección: Reglas de Comisión por Cliente */}
+              <div className="space-y-3 rounded-xl border-2 border-sky-200 bg-sky-50/50 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Percent className="h-4 w-4 text-sky-700" />
+                    <h3 className="font-mono text-xs font-black uppercase text-slate-900">
+                      Reglas de Comisión
+                    </h3>
+                  </div>
+                  {cliEditando && (
+                    <span className="rounded bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600 ring-1 ring-slate-200">
+                      {reglasDelClienteEditando.length} activa(s)
+                    </span>
+                  )}
+                </div>
+
+                {!cliEditando ? (
+                  <p className="text-xs font-medium text-slate-600">
+                    Guarda primero el cliente SAC para configurar reglas de
+                    comisión personalizadas.
+                  </p>
+                ) : (
+                  <>
+                    {reglasComisionTablaPendiente && (
+                      <p className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-950">
+                        Ejecuta{' '}
+                        <code className="font-mono font-bold">
+                          supabase/migrations/reglas_comision_cliente.sql
+                        </code>{' '}
+                        en Supabase para persistir reglas de comisión.
+                      </p>
+                    )}
+
+                    {reglasDelClienteEditando.length === 0 ? (
+                      <p className="text-xs font-medium text-slate-500">
+                        Sin excepciones activas (aplica comisión base del
+                        vendedor).
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {reglasDelClienteEditando.map((regla) => {
+                          let descripcionRegla = 'Todo el cliente';
+                          if (regla.alcance === 'CATEGORIA') {
+                            const nombreCat = regla.id_categoria
+                              ? categoriaNombrePorId.get(regla.id_categoria)
+                              : null;
+                            descripcionRegla = `Categoría: ${nombreCat ?? `#${regla.id_categoria ?? '?'}`}`;
+                          } else if (regla.alcance === 'PRODUCTO') {
+                            const prod = regla.id_producto
+                              ? productoPorId.get(regla.id_producto)
+                              : null;
+                            descripcionRegla = prod
+                              ? `Producto: ${prod.codigo_sku} (${prod.nombre_producto})`
+                              : `Producto #${regla.id_producto ?? '?'}`;
+                          }
+
+                          return (
+                            <li
+                              key={regla.id_regla}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5 font-bold text-slate-900">
+                                  <span>{descripcionRegla}</span>
+                                  <span className="text-slate-400">→</span>
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-black text-amber-950">
+                                    {Number(regla.porcentaje_comision)}%
+                                  </span>
+                                </div>
+                                {regla.motivo && (
+                                  <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                    {regla.motivo}
+                                  </p>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={guardandoReglaComision}
+                                onClick={() =>
+                                  desactivarReglaComisionHandler(regla.id_regla)
+                                }
+                                title="Eliminar / desactivar regla"
+                                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-[#C8102E] transition hover:bg-red-100 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+
+                    {/* Formulario rápido para agregar regla */}
+                    <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-2.5">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block font-mono text-[10px] font-bold uppercase text-slate-600">
+                            Alcance
+                          </label>
+                          <select
+                            value={formReglaComision.alcance}
+                            onChange={(e) =>
+                              setFormReglaComision({
+                                ...formReglaComision,
+                                alcance: e.target.value as AlcanceReglaComision,
+                              })
+                            }
+                            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-900 focus:border-[#C8102E] focus:bg-white focus:outline-none"
+                          >
+                            <option value="TODOS">
+                              Todo el cliente (TODOS)
+                            </option>
+                            <option value="CATEGORIA">
+                              Por Categoría (CATEGORIA)
+                            </option>
+                            <option value="PRODUCTO">
+                              Por Producto específico (PRODUCTO)
+                            </option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block font-mono text-[10px] font-bold uppercase text-slate-600">
+                            Porcentaje (%)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.01"
+                            value={formReglaComision.porcentaje_comision}
+                            onChange={(e) =>
+                              setFormReglaComision({
+                                ...formReglaComision,
+                                porcentaje_comision: e.target.value,
+                              })
+                            }
+                            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 font-mono text-xs font-bold tabular-nums text-slate-900 focus:border-[#C8102E] focus:bg-white focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {formReglaComision.alcance === 'CATEGORIA' && (
+                        <div>
+                          <label className="mb-1 block font-mono text-[10px] font-bold uppercase text-slate-600">
+                            Categoría de Producto
+                          </label>
+                          <select
+                            value={formReglaComision.id_categoria}
+                            onChange={(e) =>
+                              setFormReglaComision({
+                                ...formReglaComision,
+                                id_categoria: e.target.value,
+                              })
+                            }
+                            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-900 focus:border-[#C8102E] focus:bg-white focus:outline-none"
+                          >
+                            {categoriasIniciales.map((cat) => (
+                              <option
+                                key={cat.id_categoria}
+                                value={cat.id_categoria}
+                              >
+                                {cat.nombre_categoria}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {formReglaComision.alcance === 'PRODUCTO' && (
+                        <div>
+                          <label className="mb-1 block font-mono text-[10px] font-bold uppercase text-slate-600">
+                            Producto Específico
+                          </label>
+                          <select
+                            value={formReglaComision.id_producto}
+                            onChange={(e) =>
+                              setFormReglaComision({
+                                ...formReglaComision,
+                                id_producto: e.target.value,
+                              })
+                            }
+                            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-900 focus:border-[#C8102E] focus:bg-white focus:outline-none"
+                          >
+                            {productos.map((prod) => (
+                              <option
+                                key={prod.id_producto}
+                                value={prod.id_producto}
+                              >
+                                {prod.codigo_sku} — {prod.nombre_producto} [
+                                {prod.formato}]
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                        <div className="flex-1">
+                          <label className="mb-1 block font-mono text-[10px] font-bold uppercase text-slate-600">
+                            Motivo (opcional)
+                          </label>
+                          <input
+                            type="text"
+                            value={formReglaComision.motivo}
+                            onChange={(e) =>
+                              setFormReglaComision({
+                                ...formReglaComision,
+                                motivo: e.target.value,
+                              })
+                            }
+                            placeholder="Ej: Convenio especial planta / precio neto"
+                            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs text-slate-900 focus:border-[#C8102E] focus:bg-white focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={guardandoReglaComision}
+                          onClick={agregarReglaComisionHandler}
+                          className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-extrabold text-[#FFCD00] transition hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          {guardandoReglaComision ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5" />
+                          )}
+                          <span>Agregar Regla</span>
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">

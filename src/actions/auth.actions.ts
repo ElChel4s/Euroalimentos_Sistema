@@ -29,6 +29,7 @@ interface UsuarioAuthRow {
   username: string;
   rol: RolUsuarioEnum;
   activo: boolean;
+  requiere_cambio_clave?: boolean | null;
 }
 
 /**
@@ -78,7 +79,7 @@ export async function loginAction(
 
   const { data: usuarioByAuth, error: authLookupError } = await dbLookupClient
     .from('usuarios')
-    .select('id_usuario, auth_id, username, rol, activo')
+    .select('id_usuario, auth_id, username, rol, activo, requiere_cambio_clave')
     .eq('auth_id', authUserId)
     .maybeSingle<UsuarioAuthRow>();
 
@@ -97,7 +98,9 @@ export async function loginAction(
     const { data: usuarioEncontrado, error: usernameError } =
       await dbLookupClient
         .from('usuarios')
-        .select('id_usuario, auth_id, username, rol, activo')
+        .select(
+          'id_usuario, auth_id, username, rol, activo, requiere_cambio_clave'
+        )
         .ilike('username', usernameNormalizado)
         .maybeSingle<UsuarioAuthRow>();
 
@@ -144,6 +147,7 @@ export async function loginAction(
           username: parsed.username ?? usernameNormalizado,
           rol: parsed.rol,
           activo: parsed.activo !== false,
+          requiere_cambio_clave: Boolean(parsed.requiere_cambio_clave),
         };
       }
     } else if (authLookupError) {
@@ -195,6 +199,9 @@ export async function loginAction(
   }
 
   revalidatePath('/', 'layout');
+  if (usuario.requiere_cambio_clave) {
+    redirect('/cambiar-clave');
+  }
   redirect(getRoleHomeRoute(usuario.rol));
 }
 
@@ -606,5 +613,100 @@ export async function completarCambioClaveFormAction(
     nueva_password: String(formData.get('nueva_password') ?? ''),
     confirmar_password: String(formData.get('confirmar_password') ?? ''),
   });
+}
+
+/**
+ * Cambio obligatorio de contraseña para usuarios que ya tienen sesión iniciada
+ * y `public.usuarios.requiere_cambio_clave === true` (ruta `/cambiar-clave`).
+ */
+export async function completarCambioClaveSesionAction(
+  _prevState: AuthActionState,
+  formData: FormData
+): Promise<AuthActionState> {
+  const nuevaPassword = String(formData.get('nueva_password') ?? '');
+  const confirmarPassword = String(formData.get('confirmar_password') ?? '');
+
+  if (nuevaPassword.length < 6) {
+    return {
+      error: 'La nueva contraseña debe tener al menos 6 caracteres.',
+    };
+  }
+
+  if (nuevaPassword !== confirmarPassword) {
+    return {
+      error: 'Las contraseñas ingresadas no coinciden.',
+    };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    redirect('/login');
+  }
+
+  const { error: updateUserErr } = await supabase.auth.updateUser({
+    password: nuevaPassword,
+  });
+
+  if (updateUserErr) {
+    return {
+      error:
+        updateUserErr.message ||
+        'No se pudo actualizar la contraseña en Auth. Intente nuevamente.',
+    };
+  }
+
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
+
+  let { data: updatedUser, error: dbErr } = await dbClient
+    .from('usuarios')
+    .update({ requiere_cambio_clave: false })
+    .eq('auth_id', user.id)
+    .select('id_usuario, rol, requiere_cambio_clave')
+    .maybeSingle<{
+      id_usuario: number;
+      rol: RolUsuarioEnum;
+      requiere_cambio_clave: boolean;
+    }>();
+
+  if ((!updatedUser || dbErr) && user.email) {
+    const usernameFromEmail = user.email.split('@')[0]?.trim().toLowerCase();
+    if (usernameFromEmail) {
+      const fallbackUpd = await dbClient
+        .from('usuarios')
+        .update({
+          auth_id: user.id,
+          requiere_cambio_clave: false,
+        })
+        .ilike('username', usernameFromEmail)
+        .select('id_usuario, rol, requiere_cambio_clave')
+        .maybeSingle<{
+          id_usuario: number;
+          rol: RolUsuarioEnum;
+          requiere_cambio_clave: boolean;
+        }>();
+
+      updatedUser = fallbackUpd.data;
+      dbErr = fallbackUpd.error;
+    }
+  }
+
+  if (dbErr || !updatedUser) {
+    return {
+      error:
+        dbErr?.message ||
+        'La contraseña se actualizó en Auth, pero no se pudo limpiar requiere_cambio_clave en public.usuarios.',
+    };
+  }
+
+  revalidatePath('/', 'layout');
+  revalidatePath('/admin/catalogo');
+  redirect(getRoleHomeRoute(updatedUser.rol));
 }
 

@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowUpDown,
   Banknote,
+  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
@@ -23,6 +24,7 @@ import {
   Search,
   ShieldAlert,
   User,
+  X,
 } from 'lucide-react';
 import { PlantCardHeaderStrip } from '@/components/forms/PreventaBrandDecor';
 import type {
@@ -73,22 +75,63 @@ function formatBolivianos(bs: number): string {
   })}`;
 }
 
+type FiltroFechaIngreso = 'TODAS' | 'HOY' | 'AYER' | 'EXACTA';
+
+const TIMEZONE_BOLIVIA = 'America/La_Paz';
+
+function obtenerFechaBoliviaIso(offsetDias = 0): string {
+  const fechaBase = new Date(Date.now() + offsetDias * 86_400_000);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIMEZONE_BOLIVIA,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(fechaBase);
+
+  const year = parts.find((p) => p.type === 'year')?.value ?? '2026';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${year}-${month}-${day}`;
+}
+
+function extraerFechaIsoBolivia(isoDate: string): string {
+  if (!isoDate) return '';
+  const fecha = new Date(isoDate);
+  if (Number.isNaN(fecha.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIMEZONE_BOLIVIA,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(fecha);
+}
+
 function calcularHoraYEspera(
   isoDate: string,
   ahoraMs: number | null
-): { hora: string; espera: string | null; minutos: number } {
+): { fechaHora: string; espera: string | null; minutos: number } {
   const fecha = new Date(isoDate);
-  const hora = Number.isNaN(fecha.getTime())
-    ? '--:--'
-    : fecha.toLocaleTimeString('es-BO', {
-      timeZone: 'America/La_Paz',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    });
+  if (Number.isNaN(fecha.getTime())) {
+    return { fechaHora: '--/-- --:--', espera: null, minutos: 0 };
+  }
 
-  if (ahoraMs === null || Number.isNaN(fecha.getTime())) {
-    return { hora, espera: null, minutos: 0 };
+  const parts = new Intl.DateTimeFormat('es-BO', {
+    timeZone: TIMEZONE_BOLIVIA,
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(fecha);
+
+  const day = parts.find((p) => p.type === 'day')?.value ?? '--';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '--';
+  const hour = parts.find((p) => p.type === 'hour')?.value ?? '--';
+  const minute = parts.find((p) => p.type === 'minute')?.value ?? '--';
+  const fechaHora = `${day}/${month} ${hour}:${minute}`;
+
+  if (ahoraMs === null) {
+    return { fechaHora, espera: null, minutos: 0 };
   }
 
   const diffMin = Math.max(1, Math.round((ahoraMs - fecha.getTime()) / 60000));
@@ -97,7 +140,7 @@ function calcularHoraYEspera(
       ? `hace ${diffMin} min`
       : `hace ${Math.floor(diffMin / 60)}h ${diffMin % 60}m`;
 
-  return { hora, espera, minutos: diffMin };
+  return { fechaHora, espera, minutos: diffMin };
 }
 
 function badgeFormatoClass(formato: FormatoProductoEnum): string {
@@ -154,9 +197,14 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
   const [zonaSeleccionada, setZonaSeleccionada] = useState<string>('TODAS');
   const [vendedorSeleccionado, setVendedorSeleccionado] =
     useState<string>('TODOS');
+  const [filtroFecha, setFiltroFecha] = useState<FiltroFechaIngreso>('TODAS');
+  const [fechaExacta, setFechaExacta] = useState<string>('');
   const [ordenCriterio, setOrdenCriterio] = useState<'ANTIGUEDAD' | 'ZONA'>(
     'ANTIGUEDAD'
   );
+
+  const hoyBolivia = useMemo(() => obtenerFechaBoliviaIso(0), []);
+  const ayerBolivia = useMemo(() => obtenerFechaBoliviaIso(-1), []);
 
   // Estado operativo local para alistamiento rápido en cámara
   const [itemsAlistados, setItemsAlistados] = useState<Record<number, boolean>>(
@@ -268,35 +316,76 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
       .sort((a, b) => a.nombre_completo.localeCompare(b.nombre_completo));
   }, [pedidosPendientes]);
 
-  const pedidosFiltrados = useMemo(() => {
+  const pedidosBaseSinFecha = useMemo(() => {
     const query = busqueda.trim().toLowerCase();
 
-    return pedidosPendientes
+    return pedidosPendientes.filter((pedido) => {
+      if (
+        zonaSeleccionada !== 'TODAS' &&
+        String(pedido.cliente.zona.id_zona) !== zonaSeleccionada
+      ) {
+        return false;
+      }
+      if (
+        vendedorSeleccionado !== 'TODOS' &&
+        String(pedido.vendedor.id_usuario) !== vendedorSeleccionado
+      ) {
+        return false;
+      }
+      if (query) {
+        const idConHash = `#${pedido.id_pedido}`;
+        const nroNotaStr =
+          pedido.nro_nota_venta !== null && pedido.nro_nota_venta !== undefined
+            ? String(pedido.nro_nota_venta)
+            : '';
+        const coincidePedido =
+          String(pedido.id_pedido).includes(query) ||
+          idConHash.includes(query) ||
+          nroNotaStr.includes(query);
+        const coincideCliente = pedido.cliente.nombre_comercial
+          .toLowerCase()
+          .includes(query);
+        const coincideCodigoSac = pedido.cliente.codigo_cliente_sac
+          .toLowerCase()
+          .includes(query);
+        const coincideVendedor =
+          resolverNombreVendedorTicket(pedido).toLowerCase().includes(query) ||
+          pedido.vendedor.codigo_vendedor.toLowerCase().includes(query);
+        return (
+          coincidePedido ||
+          coincideCliente ||
+          coincideCodigoSac ||
+          coincideVendedor
+        );
+      }
+      return true;
+    });
+  }, [pedidosPendientes, zonaSeleccionada, vendedorSeleccionado, busqueda]);
+
+  const conteosFecha = useMemo(() => {
+    let hoy = 0;
+    let ayer = 0;
+    for (const pedido of pedidosBaseSinFecha) {
+      const fechaYmd = extraerFechaIsoBolivia(pedido.fecha_preventa);
+      if (fechaYmd === hoyBolivia) hoy += 1;
+      else if (fechaYmd === ayerBolivia) ayer += 1;
+    }
+    return {
+      todas: pedidosBaseSinFecha.length,
+      hoy,
+      ayer,
+    };
+  }, [pedidosBaseSinFecha, hoyBolivia, ayerBolivia]);
+
+  const pedidosFiltrados = useMemo(() => {
+    return pedidosBaseSinFecha
       .filter((pedido) => {
-        if (
-          zonaSeleccionada !== 'TODAS' &&
-          String(pedido.cliente.zona.id_zona) !== zonaSeleccionada
-        ) {
-          return false;
-        }
-        if (
-          vendedorSeleccionado !== 'TODOS' &&
-          String(pedido.vendedor.id_usuario) !== vendedorSeleccionado
-        ) {
-          return false;
-        }
-        if (query) {
-          const idConHash = `#${pedido.id_pedido}`;
-          const coincidePedido =
-            String(pedido.id_pedido).includes(query) ||
-            idConHash.includes(query);
-          const coincideCliente = pedido.cliente.nombre_comercial
-            .toLowerCase()
-            .includes(query);
-          const coincideCodigoSac = pedido.cliente.codigo_cliente_sac
-            .toLowerCase()
-            .includes(query);
-          return coincidePedido || coincideCliente || coincideCodigoSac;
+        if (filtroFecha === 'TODAS') return true;
+        const fechaYmd = extraerFechaIsoBolivia(pedido.fecha_preventa);
+        if (filtroFecha === 'HOY') return fechaYmd === hoyBolivia;
+        if (filtroFecha === 'AYER') return fechaYmd === ayerBolivia;
+        if (filtroFecha === 'EXACTA' && fechaExacta) {
+          return fechaYmd === fechaExacta;
         }
         return true;
       })
@@ -317,10 +406,11 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
         );
       });
   }, [
-    pedidosPendientes,
-    zonaSeleccionada,
-    vendedorSeleccionado,
-    busqueda,
+    pedidosBaseSinFecha,
+    filtroFecha,
+    fechaExacta,
+    hoyBolivia,
+    ayerBolivia,
     ordenCriterio,
   ]);
 
@@ -507,7 +597,7 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                 type="text"
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar #pedido, Cliente o código SAC..."
+                placeholder="Buscar #pedido, nota, cliente o vendedor..."
                 className="min-h-[50px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 pl-11 pr-10 text-base font-semibold text-slate-900 shadow-inner transition-all placeholder:text-slate-400 focus:border-[#C8102E] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/30"
               />
               {busqueda && (
@@ -572,6 +662,127 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Filtro Rápido por Fecha de Ingreso (fecha_preventa en America/La_Paz) */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 pt-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 pr-1 font-mono text-[11px] font-black uppercase text-slate-600">
+              <Calendar className="h-3.5 w-3.5 text-[#C8102E]" />
+              <span>Fecha de Ingreso:</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFiltroFecha('TODAS');
+                setFechaExacta('');
+              }}
+              className={`touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border-2 px-3 py-1 text-xs font-extrabold transition ${
+                filtroFecha === 'TODAS'
+                  ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-xs'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
+              }`}
+            >
+              <span>Todas las fechas</span>
+              <span
+                className={`rounded-md px-1.5 py-0.2 font-mono text-[11px] font-black tabular-nums ${
+                  filtroFecha === 'TODAS'
+                    ? 'bg-red-950/50 text-[#FFCD00]'
+                    : 'bg-slate-200 text-slate-800'
+                }`}
+              >
+                {conteosFecha.todas}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFiltroFecha('HOY');
+                setFechaExacta('');
+              }}
+              className={`touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border-2 px-3 py-1 text-xs font-extrabold transition ${
+                filtroFecha === 'HOY'
+                  ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-xs'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
+              }`}
+            >
+              <span>Hoy</span>
+              <span
+                className={`rounded-md px-1.5 py-0.2 font-mono text-[11px] font-black tabular-nums ${
+                  filtroFecha === 'HOY'
+                    ? 'bg-red-950/50 text-[#FFCD00]'
+                    : 'bg-slate-200 text-slate-800'
+                }`}
+              >
+                {conteosFecha.hoy}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFiltroFecha('AYER');
+                setFechaExacta('');
+              }}
+              className={`touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border-2 px-3 py-1 text-xs font-extrabold transition ${
+                filtroFecha === 'AYER'
+                  ? 'border-[#C8102E] bg-[#C8102E] text-white shadow-xs'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
+              }`}
+            >
+              <span>Ayer</span>
+              <span
+                className={`rounded-md px-1.5 py-0.2 font-mono text-[11px] font-black tabular-nums ${
+                  filtroFecha === 'AYER'
+                    ? 'bg-red-950/50 text-[#FFCD00]'
+                    : 'bg-slate-200 text-slate-800'
+                }`}
+              >
+                {conteosFecha.ayer}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label
+              htmlFor="fecha-ingreso-exacta"
+              className="font-mono text-[11px] font-bold uppercase text-slate-500"
+            >
+              Día puntual:
+            </label>
+            <input
+              id="fecha-ingreso-exacta"
+              type="date"
+              aria-label="Filtrar por fecha exacta de ingreso"
+              value={fechaExacta}
+              onChange={(e) => {
+                const val = e.target.value;
+                setFechaExacta(val);
+                setFiltroFecha(val ? 'EXACTA' : 'TODAS');
+              }}
+              className={`min-h-[38px] rounded-xl border-2 px-2.5 font-mono text-xs font-bold tabular-nums focus:border-[#C8102E] focus:bg-white focus:outline-none ${
+                filtroFecha === 'EXACTA'
+                  ? 'border-[#C8102E] bg-red-50/40 text-slate-950'
+                  : 'border-slate-200 bg-slate-50 text-slate-800'
+              }`}
+            />
+            {filtroFecha === 'EXACTA' && fechaExacta && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFechaExacta('');
+                  setFiltroFecha('TODAS');
+                }}
+                aria-label="Limpiar fecha"
+                className="touch-manipulation inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-2.5 text-xs font-extrabold text-slate-800 transition hover:bg-slate-200"
+              >
+                <X className="h-3.5 w-3.5 text-[#C8102E]" />
+                <span>Limpiar fecha</span>
+              </button>
+            )}
+          </div>
+        </div>
       </section>
 
       {/* ====================================================================
@@ -613,6 +824,8 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                 setBusqueda('');
                 setZonaSeleccionada('TODAS');
                 setVendedorSeleccionado('TODOS');
+                setFiltroFecha('TODAS');
+                setFechaExacta('');
               }}
               className="mt-4 min-h-[50px] rounded-xl border-2 border-slate-300 bg-slate-100 px-5 text-sm font-black text-slate-900 hover:bg-slate-200"
             >
@@ -621,7 +834,7 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
           </div>
         ) : (
           pedidosFiltrados.map((pedido) => {
-            const { hora, espera, minutos } = calcularHoraYEspera(
+            const { fechaHora, espera, minutos } = calcularHoraYEspera(
               pedido.fecha_preventa,
               ahoraMs
             );
@@ -660,9 +873,10 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                         ? 'bg-red-100 text-[#C8102E]'
                         : 'bg-slate-200/80 text-slate-800'
                         }`}
+                      title={`Fecha de ingreso: ${fechaHora}`}
                     >
                       <Clock className="h-3.5 w-3.5" />
-                      {hora}
+                      <span>Ingresó: {fechaHora}</span>
                       {espera ? ` (${espera})` : ''}
                     </span>
 

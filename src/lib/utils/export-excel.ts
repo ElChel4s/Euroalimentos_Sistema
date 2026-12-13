@@ -791,3 +791,128 @@ export function exportarReporteSemanalInventarioExcel(
   );
 }
 
+export interface HistorialCobrosExcelRow {
+  nota: string;
+  pedido: string;
+  fecha: string;
+  estado_pedido: string;
+  cliente: string;
+  zona: string;
+  vendedor: string;
+  repartidor: string;
+  kilos: number;
+  total_bs: number;
+  metodo_pago: string;
+  estado_cobro: string;
+  monto_cobrado_bs: number | string;
+}
+
+/**
+ * Descarga en formato Excel (.xlsx) los pedidos filtrados de Historial y Cobros
+ * con columnas listas para contabilidad y cierre de caja.
+ */
+export function exportarHistorialCobrosExcel(
+  filas: HistorialCobrosExcelRow[],
+  etiquetaPeriodo: string
+): void {
+  const aoa: (string | number)[][] = [
+    ['EUROALIMENTOS S.R.L. — HISTORIAL DE PEDIDOS Y CIERRE DE CAJA'],
+    [`Filtro aplicado: ${etiquetaPeriodo} • Registros: ${filas.length}`],
+    [],
+    [
+      'Nota',
+      'Pedido',
+      'Fecha',
+      'Estado',
+      'Cliente',
+      'Zona',
+      'Vendedor',
+      'Repartidor',
+      'Kilos',
+      'Total Bs',
+      'Método Pago',
+      'Estado Cobro',
+      'Monto Cobrado Bs',
+    ],
+  ];
+
+  const headerRowIdx = 3;
+  let totalKilos = 0;
+  let totalBs = 0;
+  let totalCobrado = 0;
+
+  filas.forEach((f) => {
+    const kg = Number(Number(f.kilos ?? 0).toFixed(3));
+    const bs = Number(Number(f.total_bs ?? 0).toFixed(2));
+    const cobradoNum =
+      typeof f.monto_cobrado_bs === 'number'
+        ? Number(f.monto_cobrado_bs.toFixed(2))
+        : '';
+
+    if (f.estado_pedido !== 'ANULADO') {
+      totalKilos += kg;
+      totalBs += bs;
+      if (typeof cobradoNum === 'number') {
+        totalCobrado += cobradoNum;
+      }
+    }
+
+    aoa.push([
+      f.nota,
+      f.pedido,
+      f.fecha,
+      f.estado_pedido,
+      f.cliente,
+      f.zona,
+      f.vendedor,
+      f.repartidor,
+      kg,
+      bs,
+      f.metodo_pago,
+      f.estado_cobro,
+      cobradoNum,
+    ]);
+  });
+
+  aoa.push([
+    'TOTALES (SIN ANULADOS)',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    Number(totalKilos.toFixed(3)),
+    Number(totalBs.toFixed(2)),
+    '',
+    '',
+    Number(totalCobrado.toFixed(2)),
+  ]);
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = calcularAnchosColumnas(aoa, headerRowIdx);
+
+  for (let r = headerRowIdx + 1; r < aoa.length; r++) {
+    aplicarFormatoCelda(ws, r, 8, '#,##0.000');
+    aplicarFormatoCelda(ws, r, 9, '#,##0.00');
+    aplicarFormatoCelda(ws, r, 12, '#,##0.00');
+  }
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Historial_Cobros');
+  const fechaTag = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/La_Paz',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  XLSX.writeFile(
+    wb,
+    sanitizarNombreArchivo(
+      `EUROALIMENTOS_HISTORIAL_COBROS_${fechaTag}`,
+      'EUROALIMENTOS_HISTORIAL_COBROS'
+    )
+  );
+}
+

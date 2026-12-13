@@ -90,6 +90,7 @@ interface PedidoAdminRowRaw {
   clientes: ClienteRelRaw | ClienteRelRaw[] | null;
   vendedor: UsuarioRelRaw | UsuarioRelRaw[] | null;
   despachador: UsuarioRelRaw | UsuarioRelRaw[] | null;
+  repartidor: UsuarioRelRaw | UsuarioRelRaw[] | null;
   detalle_pedidos: DetallePedidoRowRaw[] | null;
   anulaciones_pedido: AnulacionRowRaw | AnulacionRowRaw[] | null;
 }
@@ -139,7 +140,7 @@ async function AdminHistorialContent() {
       observaciones,
       fecha_preventa,
       fecha_despacho,
-      clientes!inner (
+      clientes (
         id_cliente,
         codigo_cliente_sac,
         nombre_comercial,
@@ -155,6 +156,10 @@ async function AdminHistorialContent() {
         es_cuenta_compartida
       ),
       despachador:usuarios!pedidos_id_despachador_fkey (
+        id_usuario,
+        nombre_completo
+      ),
+      repartidor:usuarios!pedidos_id_repartidor_fkey (
         id_usuario,
         nombre_completo
       ),
@@ -185,7 +190,7 @@ async function AdminHistorialContent() {
     `
     )
     .order('fecha_preventa', { ascending: false })
-    .limit(500);
+    .limit(2000);
 
   if (error) {
     return (
@@ -217,7 +222,7 @@ async function AdminHistorialContent() {
 
   const usuarioNombreMap = new Map<number, string>();
   if (usuarioIds.length > 0) {
-    const { data: usuariosData } = await supabase
+    const { data: usuariosData } = await dbClient
       .from('usuarios')
       .select('id_usuario, nombre_completo')
       .in('id_usuario', usuarioIds);
@@ -234,14 +239,16 @@ async function AdminHistorialContent() {
     const zonaRel = normalizeRelation(clienteRel?.zonas_mercado);
     const vendedorRel = normalizeRelation(row.vendedor);
     const despachadorRel = normalizeRelation(row.despachador);
+    const repartidorRel = normalizeRelation(row.repartidor);
     const anulacionRel = normalizeRelation(row.anulaciones_pedido);
     const adminNombre = anulacionRel
       ? usuarioNombreMap.get(anulacionRel.id_administrador)
       : undefined;
     const repartidorNombre =
-      row.id_repartidor && row.id_repartidor > 0
+      repartidorRel?.nombre_completo ??
+      (row.id_repartidor && row.id_repartidor > 0
         ? usuarioNombreMap.get(row.id_repartidor)
-        : undefined;
+        : undefined);
 
     const detalles: DetallePedidoAuditoriaItem[] = (row.detalle_pedidos ?? [])
       .map((det) => {

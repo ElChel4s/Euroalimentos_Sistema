@@ -5,25 +5,26 @@ import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowUpRight,
   Ban,
   Banknote,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   CreditCard,
+  Download,
   Edit3,
-  Eye,
+  FileSpreadsheet,
+  FileText,
   Filter,
   Gift,
   MapPin,
-  MoreVertical,
-  Package,
   Printer,
   QrCode,
   RotateCcw,
+  Scale,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -36,6 +37,10 @@ import {
   anularPedidoPorReboteAction,
   editarPedidoAdminAction,
 } from '@/actions/admin.actions';
+import {
+  exportarHistorialCobrosExcel,
+  type HistorialCobrosExcelRow,
+} from '@/lib/utils/export-excel';
 import type {
   EstadoCobro,
   EstadoPedidoEnum,
@@ -131,6 +136,17 @@ export interface AuditorVentasAdminClientProps {
   fechaHoyBolivia?: string;
 }
 
+type FiltroEstadoTab =
+  | 'TODOS'
+  | 'PENDIENTE'
+  | 'DESPACHADO'
+  | 'ENTREGADO'
+  | 'ANULADO';
+
+type FiltroFechaTipo = 'TODOS' | 'HOY' | 'AYER' | '7DIAS' | 'EXACTA';
+
+type FiltroMetodoCobro = 'TODOS' | 'EFECTIVO' | 'QR' | 'CREDITO_PENDIENTE';
+
 const TIMEZONE_BOLIVIA = 'America/La_Paz';
 
 const MOTIVOS_FRECUENTES = [
@@ -174,21 +190,26 @@ function formatFechaCortaBolivia(isoString: string | null): string {
   const d = new Date(isoString);
   if (Number.isNaN(d.getTime())) return 'Sin fecha';
 
-  const fecha = new Intl.DateTimeFormat('es-BO', {
+  const parts = new Intl.DateTimeFormat('es-BO', {
     timeZone: TIMEZONE_BOLIVIA,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
-  }).format(d);
-
-  const hora = new Intl.DateTimeFormat('es-BO', {
-    timeZone: TIMEZONE_BOLIVIA,
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).format(d);
+  }).formatToParts(d);
 
-  return `${fecha} • ${hora}`;
+  const get = (t: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === t)?.value ?? '--';
+
+  return `${get('day')}/${get('month')}/${get('year')} ${get('hour')}:${get('minute')}`;
+}
+
+function formatFechaSoloDia(isoYmd: string): string {
+  if (!isoYmd || !isoYmd.includes('-')) return isoYmd;
+  const [y, m, d] = isoYmd.split('-');
+  return `${d}/${m}/${y}`;
 }
 
 function formatBs(valor: number): string {
@@ -227,92 +248,18 @@ function resolverModalidadPedido(pedido: PedidoAuditoriaAdmin): {
   return { modalidad, plazoDias };
 }
 
-function renderBadgeModalidad(
-  pedido: PedidoAuditoriaAdmin,
-  size: 'sm' | 'md' = 'sm'
-) {
-  const { modalidad, plazoDias } = resolverModalidadPedido(pedido);
-  const padClass =
-    size === 'md'
-      ? 'rounded-lg px-2.5 py-0.5 text-xs'
-      : 'rounded px-1.5 py-0.5 text-[10px]';
-  const iconClass = size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3';
-
-  if (modalidad === 'CREDITO') {
-    return (
-      <span
-        className={`inline-flex items-center gap-1 border border-amber-300 bg-amber-100 font-mono font-extrabold text-amber-950 ${padClass}`}
-      >
-        <CreditCard className={iconClass} />
-        CRÉDITO{plazoDias > 0 ? ` • ${plazoDias} ${size === 'md' ? 'días' : 'd'}` : ''}
-      </span>
-    );
-  }
-
-  return (
-    <span
-      className={`inline-flex items-center gap-1 border border-emerald-300 bg-emerald-100 font-mono font-extrabold text-emerald-950 ${padClass}`}
-    >
-      <Banknote className={iconClass} />
-      CONTADO
-    </span>
-  );
-}
-
-const ESTADO_COBRO_CONFIG: Record<
-  EstadoCobro,
-  { label: string; badgeClass: string; icon: 'pendiente' | 'efectivo' | 'qr' | 'por_cobrar' }
-> = {
-  PENDIENTE: {
-    label: 'Pendiente',
-    badgeClass: 'border-slate-300 bg-slate-100 text-slate-700',
-    icon: 'pendiente',
-  },
-  EFECTIVO: {
-    label: 'Efectivo',
-    badgeClass: 'border-emerald-300 bg-emerald-100 text-emerald-900',
-    icon: 'efectivo',
-  },
-  QR: {
-    label: 'QR',
-    badgeClass: 'border-sky-300 bg-sky-100 text-sky-900',
-    icon: 'qr',
-  },
-  POR_COBRAR: {
-    label: 'Por Cobrar',
-    badgeClass: 'border-amber-300 bg-amber-100 text-amber-950',
-    icon: 'por_cobrar',
-  },
-};
-
-function renderBadgeEstadoCobro(
-  estadoCobro?: EstadoCobro | null,
-  size: 'sm' | 'md' = 'sm'
-) {
-  const key: EstadoCobro = estadoCobro ?? 'PENDIENTE';
-  const cfg = ESTADO_COBRO_CONFIG[key] ?? ESTADO_COBRO_CONFIG.PENDIENTE;
-  const padClass =
-    size === 'md'
-      ? 'rounded-lg px-2.5 py-0.5 text-xs'
-      : 'rounded px-1.5 py-0.5 text-[10px]';
-  const iconClass = size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3';
-
-  return (
-    <span
-      className={`inline-flex items-center gap-1 border font-mono font-extrabold uppercase ${cfg.badgeClass} ${padClass}`}
-    >
-      {cfg.icon === 'efectivo' && <Banknote className={iconClass} />}
-      {cfg.icon === 'qr' && <QrCode className={iconClass} />}
-      {cfg.icon === 'por_cobrar' && <Wallet className={iconClass} />}
-      {cfg.icon === 'pendiente' && <Clock className={iconClass} />}
-      {cfg.label}
-    </span>
+function esPedidoEntregado(pedido: PedidoAuditoriaAdmin): boolean {
+  if (pedido.estado !== 'DESPACHADO') return false;
+  return Boolean(
+    pedido.fecha_entrega ||
+      (pedido.estado_cobro && pedido.estado_cobro !== 'PENDIENTE')
   );
 }
 
 interface ResumenPedido {
   kgEstimados: number;
   kgRealesTotales: number;
+  kgEfectivos: number;
   kgRealesVendidos: number;
   kgCortesia: number;
   totalBs: number;
@@ -349,6 +296,9 @@ function calcularResumenPedido(pedido: PedidoAuditoriaAdmin): ResumenPedido {
     }
   }
 
+  const kgEfectivos =
+    pedido.estado === 'PENDIENTE' ? kgEstimados : kgRealesTotales;
+
   const variacionKg =
     pedido.estado === 'PENDIENTE'
       ? 0
@@ -357,11 +307,141 @@ function calcularResumenPedido(pedido: PedidoAuditoriaAdmin): ResumenPedido {
   return {
     kgEstimados: Number(kgEstimados.toFixed(3)),
     kgRealesTotales: Number(kgRealesTotales.toFixed(3)),
+    kgEfectivos: Number(kgEfectivos.toFixed(3)),
     kgRealesVendidos: Number(kgRealesVendidos.toFixed(3)),
     kgCortesia: Number(kgCortesia.toFixed(3)),
     totalBs: Number(totalBs.toFixed(2)),
     variacionKg,
   };
+}
+
+function renderBadgeModalidad(
+  pedido: PedidoAuditoriaAdmin,
+  size: 'sm' | 'md' = 'sm'
+) {
+  const { modalidad, plazoDias } = resolverModalidadPedido(pedido);
+  const padClass =
+    size === 'md'
+      ? 'rounded-lg px-2.5 py-0.5 text-xs'
+      : 'rounded px-1.5 py-0.5 text-[10px]';
+  const iconClass = size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3';
+
+  if (modalidad === 'CREDITO') {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 border border-amber-300 bg-amber-100 font-mono font-extrabold text-amber-950 ${padClass}`}
+      >
+        <CreditCard className={iconClass} />
+        CRÉDITO
+        {plazoDias > 0 ? ` • ${plazoDias}${size === 'md' ? ' días' : 'd'}` : ''}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 border border-emerald-300 bg-emerald-100 font-mono font-extrabold text-emerald-950 ${padClass}`}
+    >
+      <Banknote className={iconClass} />
+      CONTADO
+    </span>
+  );
+}
+
+const ESTADO_COBRO_CONFIG: Record<
+  EstadoCobro,
+  {
+    label: string;
+    badgeClass: string;
+    icon: 'pendiente' | 'efectivo' | 'qr' | 'por_cobrar';
+  }
+> = {
+  PENDIENTE: {
+    label: 'Cobro Pendiente',
+    badgeClass: 'border-slate-300 bg-slate-100 text-slate-800',
+    icon: 'pendiente',
+  },
+  EFECTIVO: {
+    label: 'Efectivo',
+    badgeClass: 'border-emerald-300 bg-emerald-100 text-emerald-950',
+    icon: 'efectivo',
+  },
+  QR: {
+    label: 'QR',
+    badgeClass: 'border-sky-300 bg-sky-100 text-sky-950',
+    icon: 'qr',
+  },
+  POR_COBRAR: {
+    label: 'Por Cobrar',
+    badgeClass: 'border-amber-400 bg-amber-100 text-amber-950',
+    icon: 'por_cobrar',
+  },
+};
+
+function renderBadgeEstadoCobro(
+  estadoCobro?: EstadoCobro | null,
+  size: 'sm' | 'md' = 'sm'
+) {
+  const key: EstadoCobro = estadoCobro ?? 'PENDIENTE';
+  const cfg = ESTADO_COBRO_CONFIG[key] ?? ESTADO_COBRO_CONFIG.PENDIENTE;
+  const padClass =
+    size === 'md'
+      ? 'rounded-lg px-2.5 py-0.5 text-xs'
+      : 'rounded px-1.5 py-0.5 text-[10px]';
+  const iconClass = size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3';
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 border font-mono font-extrabold uppercase ${cfg.badgeClass} ${padClass}`}
+    >
+      {cfg.icon === 'efectivo' && <Banknote className={iconClass} />}
+      {cfg.icon === 'qr' && <QrCode className={iconClass} />}
+      {cfg.icon === 'por_cobrar' && <Wallet className={iconClass} />}
+      {cfg.icon === 'pendiente' && <Clock className={iconClass} />}
+      {cfg.label}
+    </span>
+  );
+}
+
+function renderEstadoPedidoBadge(pedido: PedidoAuditoriaAdmin) {
+  if (pedido.estado === 'ANULADO') {
+    return (
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-extrabold text-[#A30D11]">
+        <Ban className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+        ANULADO
+      </span>
+    );
+  }
+  if (pedido.estado === 'PENDIENTE') {
+    return (
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-extrabold text-amber-900">
+        <Clock className="h-3.5 w-3.5 shrink-0 text-amber-700" strokeWidth={2.2} />
+        PENDIENTE
+      </span>
+    );
+  }
+  if (esPedidoEntregado(pedido)) {
+    return (
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-extrabold text-emerald-900">
+        <Truck className="h-3.5 w-3.5 shrink-0 text-emerald-700" strokeWidth={2.2} />
+        ENTREGADO
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-extrabold text-sky-900">
+      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-sky-700" strokeWidth={2.2} />
+      DESPACHADO
+    </span>
+  );
+}
+
+function escapeCsvField(val: string | number): string {
+  const str = String(val ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
 }
 
 export function AuditorVentasAdminClient({
@@ -374,28 +454,18 @@ export function AuditorVentasAdminClient({
   const [pedidosInternos, setPedidosInternos] =
     useState<PedidoAuditoriaAdmin[]>(pedidos);
 
+  // Filtros "1-Clic"
+  const [filtroEstado, setFiltroEstado] = useState<FiltroEstadoTab>('TODOS');
+  const [filtroFecha, setFiltroFecha] = useState<FiltroFechaTipo>('TODOS');
+  const [fechaExacta, setFechaExacta] = useState<string>('');
+  const [filtroCobro, setFiltroCobro] = useState<FiltroMetodoCobro>('TODOS');
   const [busqueda, setBusqueda] = useState<string>('');
-  const [fechaDesde, setFechaDesde] = useState<string>('');
-  const [fechaHasta, setFechaHasta] = useState<string>('');
-  const [rangoRapido, setRangoRapido] = useState<
-    'TODAS' | 'HOY' | '7DIAS' | 'CUSTOM'
-  >('TODAS');
-  const [filtroVendedor, setFiltroVendedor] = useState<string>('TODOS');
-  const [filtroZona, setFiltroZona] = useState<string>('TODAS');
-  const [filtroProducto, setFiltroProducto] = useState<string>('TODOS');
-  const [filtroPago, setFiltroPago] = useState<'TODOS' | TipoVenta>('TODOS');
-  const [filtroCobro, setFiltroCobro] = useState<'TODOS' | EstadoCobro>('TODOS');
-  const [filtroEstado, setFiltroEstado] = useState<'TODOS' | EstadoPedidoEnum>(
-    'TODOS'
-  );
 
+  // Paginación
   const [paginaActual, setPaginaActual] = useState<number>(1);
-  const [itemsPorPagina, setItemsPorPagina] = useState<10 | 20 | 50>(10);
+  const [itemsPorPagina, setItemsPorPagina] = useState<15 | 30 | 50>(15);
 
-  // Menú contextual de 3 puntos (⋮)
-  const [menuAbiertoId, setMenuAbiertoId] = useState<number | null>(null);
-
-  // Modales: Auditoría, Edición y Anulación en 2 pasos
+  // Drawer lateral de detalle + Modales de edición / anulación
   const [pedidoAuditar, setPedidoAuditar] =
     useState<PedidoAuditoriaAdmin | null>(null);
 
@@ -424,67 +494,80 @@ export function AuditorVentasAdminClient({
     () => fechaHoyBolivia ?? obtenerFechaBoliviaIso(0),
     [fechaHoyBolivia]
   );
+  const ayerBolivia = useMemo(() => restarDiasIso(hoyBolivia, 1), [hoyBolivia]);
+  const hace7DiasBolivia = useMemo(
+    () => restarDiasIso(hoyBolivia, 6),
+    [hoyBolivia]
+  );
 
-  const opcionesVendedores = useMemo(() => {
-    const map = new Map<number, string>();
-    pedidosInternos.forEach((p) => {
-      if (!map.has(p.vendedor.id_usuario)) {
-        map.set(p.vendedor.id_usuario, p.vendedor.nombre_completo);
-      }
-    });
-    return Array.from(map.entries())
-      .map(([id, nombre]) => ({ id: String(id), nombre }))
-      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  }, [pedidosInternos]);
-
-  const opcionesZonas = useMemo(() => {
-    const map = new Map<number, string>();
-    pedidosInternos.forEach((p) => {
-      if (!map.has(p.clientes.zona.id_zona)) {
-        map.set(p.clientes.zona.id_zona, p.clientes.zona.nombre_zona);
-      }
-    });
-    return Array.from(map.entries())
-      .map(([id, nombre]) => ({ id: String(id), nombre }))
-      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  }, [pedidosInternos]);
-
-  const opcionesProductos = useMemo(() => {
-    const map = new Map<number, string>();
-    pedidosInternos.forEach((p) =>
-      p.detalle_pedidos.forEach((d) => {
-        if (!map.has(d.producto.id_producto)) {
-          map.set(
-            d.producto.id_producto,
-            `${d.producto.nombre_producto} (${d.producto.codigo_sku})`
-          );
-        }
-      })
-    );
-    return Array.from(map.entries())
-      .map(([id, nombre]) => ({ id: String(id), nombre }))
-      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  }, [pedidosInternos]);
-
-  const aplicarRangoRapido = (tipo: 'TODAS' | 'HOY' | '7DIAS') => {
-    setRangoRapido(tipo);
-    setPaginaActual(1);
-    if (tipo === 'TODAS') {
-      setFechaDesde('');
-      setFechaHasta('');
-    } else if (tipo === 'HOY') {
-      setFechaDesde(hoyBolivia);
-      setFechaHasta(hoyBolivia);
-    } else {
-      setFechaDesde(restarDiasIso(hoyBolivia, 6));
-      setFechaHasta(hoyBolivia);
+  const etiquetaFechaActiva = useMemo(() => {
+    if (filtroFecha === 'HOY') return `Hoy (${formatFechaSoloDia(hoyBolivia)})`;
+    if (filtroFecha === 'AYER')
+      return `Ayer (${formatFechaSoloDia(ayerBolivia)})`;
+    if (filtroFecha === '7DIAS') {
+      return `Últimos 7 días (${formatFechaSoloDia(hace7DiasBolivia)} al ${formatFechaSoloDia(hoyBolivia)})`;
     }
+    if (filtroFecha === 'EXACTA' && fechaExacta) {
+      return `Día puntual: ${formatFechaSoloDia(fechaExacta)}`;
+    }
+    return 'Todo el historial';
+  }, [filtroFecha, fechaExacta, hoyBolivia, ayerBolivia, hace7DiasBolivia]);
+
+  const hayFiltrosActivos =
+    filtroEstado !== 'TODOS' ||
+    filtroFecha !== 'TODOS' ||
+    filtroCobro !== 'TODOS' ||
+    busqueda.trim() !== '';
+
+  const restablecerTodosFiltros = () => {
+    setFiltroEstado('TODOS');
+    setFiltroFecha('TODOS');
+    setFechaExacta('');
+    setFiltroCobro('TODOS');
+    setBusqueda('');
+    setPaginaActual(1);
   };
 
+  // Paso 1 de filtrado: Fecha (en America/La_Paz), Método de Cobro y Buscador instantáneo
   const pedidosFiltradosSinEstado = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
 
     return pedidosInternos.filter((p) => {
+      // 1. Filtro por fecha de ingreso en zona horaria Bolivia (UTC-4)
+      if (filtroFecha !== 'TODOS') {
+        const fechaPedido = toFechaBoliviaYmd(p.fecha_preventa);
+        if (filtroFecha === 'HOY' && fechaPedido !== hoyBolivia) return false;
+        if (filtroFecha === 'AYER' && fechaPedido !== ayerBolivia) return false;
+        if (
+          filtroFecha === '7DIAS' &&
+          (fechaPedido < hace7DiasBolivia || fechaPedido > hoyBolivia)
+        ) {
+          return false;
+        }
+        if (
+          filtroFecha === 'EXACTA' &&
+          fechaExacta &&
+          fechaPedido !== fechaExacta
+        ) {
+          return false;
+        }
+      }
+
+      // 2. Filtro por método / estado de cobro
+      if (filtroCobro !== 'TODOS') {
+        const cobro: EstadoCobro = p.estado_cobro ?? 'PENDIENTE';
+        if (filtroCobro === 'EFECTIVO' && cobro !== 'EFECTIVO') return false;
+        if (filtroCobro === 'QR' && cobro !== 'QR') return false;
+        if (
+          filtroCobro === 'CREDITO_PENDIENTE' &&
+          cobro !== 'POR_COBRAR' &&
+          cobro !== 'PENDIENTE'
+        ) {
+          return false;
+        }
+      }
+
+      // 3. Buscador instantáneo (Nota, #PED, Cliente, Zona, Vendedor, Repartidor, Productos)
       if (q) {
         const notaPad = formatNota(p.nro_nota_venta)?.toLowerCase() ?? '';
         const notaRaw = String(p.nro_nota_venta ?? '');
@@ -493,117 +576,141 @@ export function AuditorVentasAdminClient({
         const pedIdStr = String(p.id_pedido);
 
         const matchNota =
-          notaPad.includes(q) || notaRaw.includes(q) || sacDocRaw.includes(q);
+          notaPad.includes(q) ||
+          notaRaw.includes(q) ||
+          `#${notaPad}`.includes(q) ||
+          sacDocRaw.includes(q);
         const matchId =
           pedCode.includes(q) ||
           `#${pedCode}`.includes(q) ||
           pedIdStr.includes(q);
         const matchCliente =
           p.clientes.nombre_comercial.toLowerCase().includes(q) ||
-          p.clientes.codigo_cliente_sac.toLowerCase().includes(q);
+          p.clientes.codigo_cliente_sac.toLowerCase().includes(q) ||
+          p.clientes.zona.nombre_zona.toLowerCase().includes(q);
+        const matchEquipo =
+          p.vendedor.nombre_completo.toLowerCase().includes(q) ||
+          (p.registrado_por_nombre ?? '').toLowerCase().includes(q) ||
+          (p.repartidor?.nombre_completo ?? '').toLowerCase().includes(q) ||
+          (p.despachador?.nombre_completo ?? '').toLowerCase().includes(q);
         const matchProducto = p.detalle_pedidos.some(
           (d) =>
             d.producto.nombre_producto.toLowerCase().includes(q) ||
             d.producto.codigo_sku.toLowerCase().includes(q)
         );
-        if (!matchNota && !matchId && !matchCliente && !matchProducto) {
+
+        if (
+          !matchNota &&
+          !matchId &&
+          !matchCliente &&
+          !matchEquipo &&
+          !matchProducto
+        ) {
           return false;
         }
-      }
-
-      const { modalidad } = resolverModalidadPedido(p);
-      if (filtroPago !== 'TODOS' && modalidad !== filtroPago) {
-        return false;
-      }
-
-      const cobroPedido: EstadoCobro = p.estado_cobro ?? 'PENDIENTE';
-      if (filtroCobro !== 'TODOS' && cobroPedido !== filtroCobro) {
-        return false;
-      }
-
-      const fechaPedido = toFechaBoliviaYmd(p.fecha_preventa);
-      if (fechaDesde && fechaPedido < fechaDesde) return false;
-      if (fechaHasta && fechaPedido > fechaHasta) return false;
-
-      if (
-        filtroVendedor !== 'TODOS' &&
-        String(p.vendedor.id_usuario) !== filtroVendedor
-      ) {
-        return false;
-      }
-
-      if (
-        filtroZona !== 'TODAS' &&
-        String(p.clientes.zona.id_zona) !== filtroZona
-      ) {
-        return false;
-      }
-
-      if (
-        filtroProducto !== 'TODOS' &&
-        !p.detalle_pedidos.some(
-          (d) => String(d.producto.id_producto) === filtroProducto
-        )
-      ) {
-        return false;
       }
 
       return true;
     });
   }, [
     pedidosInternos,
-    busqueda,
-    filtroPago,
+    filtroFecha,
+    fechaExacta,
+    hoyBolivia,
+    ayerBolivia,
+    hace7DiasBolivia,
     filtroCobro,
-    fechaDesde,
-    fechaHasta,
-    filtroVendedor,
-    filtroZona,
-    filtroProducto,
+    busqueda,
   ]);
 
+  // Contadores en vivo del período/filtros seleccionados
   const contadoresEstado = useMemo(() => {
+    let pendientes = 0;
+    let despachadosSinEntrega = 0;
+    let entregados = 0;
+    let anulados = 0;
+
+    for (const p of pedidosFiltradosSinEstado) {
+      if (p.estado === 'PENDIENTE') pendientes += 1;
+      else if (p.estado === 'ANULADO') anulados += 1;
+      else if (esPedidoEntregado(p)) entregados += 1;
+      else despachadosSinEntrega += 1;
+    }
+
     return {
       TODOS: pedidosFiltradosSinEstado.length,
-      DESPACHADO: pedidosFiltradosSinEstado.filter(
-        (p) => p.estado === 'DESPACHADO'
-      ).length,
-      PENDIENTE: pedidosFiltradosSinEstado.filter(
-        (p) => p.estado === 'PENDIENTE'
-      ).length,
-      ANULADO: pedidosFiltradosSinEstado.filter((p) => p.estado === 'ANULADO')
-        .length,
+      PENDIENTE: pendientes,
+      DESPACHADO: despachadosSinEntrega,
+      ENTREGADO: entregados,
+      ANULADO: anulados,
     };
   }, [pedidosFiltradosSinEstado]);
 
+  // Lista final filtrada por pestaña de estado
   const pedidosFiltrados = useMemo(() => {
     if (filtroEstado === 'TODOS') return pedidosFiltradosSinEstado;
-    return pedidosFiltradosSinEstado.filter((p) => p.estado === filtroEstado);
+    if (filtroEstado === 'PENDIENTE') {
+      return pedidosFiltradosSinEstado.filter((p) => p.estado === 'PENDIENTE');
+    }
+    if (filtroEstado === 'ANULADO') {
+      return pedidosFiltradosSinEstado.filter((p) => p.estado === 'ANULADO');
+    }
+    if (filtroEstado === 'ENTREGADO') {
+      return pedidosFiltradosSinEstado.filter((p) => esPedidoEntregado(p));
+    }
+    return pedidosFiltradosSinEstado.filter(
+      (p) => p.estado === 'DESPACHADO' && !esPedidoEntregado(p)
+    );
   }, [pedidosFiltradosSinEstado, filtroEstado]);
 
-  const metricasLinea = useMemo(() => {
-    const totalOrdenes = pedidosFiltrados.length;
-    let kgEstimados = 0;
-    let kgRealesVendidos = 0;
-    let kgCortesia = 0;
-    let totalFacturadoBs = 0;
+  // 4 Tarjetas KPI de Cierre de Caja (excluyendo ANULADO)
+  const kpisCaja = useMemo(() => {
+    let ordenesActivas = 0;
+    let totalVendidoBs = 0;
+    let totalKilosKg = 0;
+    let cobradoEfectivoBs = 0;
+    let cantEfectivo = 0;
+    let cobradoQrBs = 0;
+    let cantQr = 0;
+    let porCobrarCreditoBs = 0;
+    let cantPorCobrar = 0;
 
-    pedidosFiltrados.forEach((p) => {
+    for (const p of pedidosFiltrados) {
+      if (p.estado === 'ANULADO') continue;
+
+      ordenesActivas += 1;
       const res = calcularResumenPedido(p);
-      kgEstimados += res.kgEstimados;
-      if (p.estado === 'DESPACHADO') {
-        kgRealesVendidos += res.kgRealesVendidos;
-        kgCortesia += res.kgCortesia;
-        totalFacturadoBs += res.totalBs;
+      totalVendidoBs += res.totalBs;
+      totalKilosKg += res.kgEfectivos;
+
+      const cobro: EstadoCobro = p.estado_cobro ?? 'PENDIENTE';
+      const montoEfectivoOQr =
+        p.monto_cobrado_bs !== null && p.monto_cobrado_bs !== undefined
+          ? Number(p.monto_cobrado_bs)
+          : res.totalBs;
+
+      if (cobro === 'EFECTIVO') {
+        cobradoEfectivoBs += montoEfectivoOQr;
+        cantEfectivo += 1;
+      } else if (cobro === 'QR') {
+        cobradoQrBs += montoEfectivoOQr;
+        cantQr += 1;
+      } else {
+        porCobrarCreditoBs += res.totalBs;
+        cantPorCobrar += 1;
       }
-    });
+    }
 
     return {
-      totalOrdenes,
-      kgEstimados,
-      kgRealesVendidos,
-      kgCortesia,
-      totalFacturadoBs,
+      ordenesActivas,
+      totalVendidoBs: Number(totalVendidoBs.toFixed(2)),
+      totalKilosKg: Number(totalKilosKg.toFixed(3)),
+      cobradoEfectivoBs: Number(cobradoEfectivoBs.toFixed(2)),
+      cantEfectivo,
+      cobradoQrBs: Number(cobradoQrBs.toFixed(2)),
+      cantQr,
+      porCobrarCreditoBs: Number(porCobrarCreditoBs.toFixed(2)),
+      cantPorCobrar,
     };
   }, [pedidosFiltrados]);
 
@@ -614,8 +721,107 @@ export function AuditorVentasAdminClient({
   const indiceFin = Math.min(indiceInicio + itemsPorPagina, totalRegistros);
   const pedidosPaginados = pedidosFiltrados.slice(indiceInicio, indiceFin);
 
+  // Preparación de filas para exportación contable (Excel / CSV)
+  const construirFilasExportacion = (): HistorialCobrosExcelRow[] => {
+    return pedidosFiltrados.map((p) => {
+      const res = calcularResumenPedido(p);
+      const { modalidad } = resolverModalidadPedido(p);
+      const estadoEtiqueta =
+        p.estado === 'ANULADO'
+          ? 'ANULADO'
+          : p.estado === 'PENDIENTE'
+            ? 'PENDIENTE'
+            : esPedidoEntregado(p)
+              ? 'ENTREGADO'
+              : 'DESPACHADO';
+      const cobroKey: EstadoCobro = p.estado_cobro ?? 'PENDIENTE';
+      const cobroLabel = ESTADO_COBRO_CONFIG[cobroKey]?.label ?? cobroKey;
+
+      return {
+        nota: formatNota(p.nro_nota_venta)
+          ? `#${formatNota(p.nro_nota_venta)}`
+          : `#${formatPedidoCode(p.id_pedido)}`,
+        pedido: `#${formatPedidoCode(p.id_pedido)}`,
+        fecha: formatFechaCortaBolivia(p.fecha_preventa),
+        estado_pedido: estadoEtiqueta,
+        cliente: `${p.clientes.codigo_cliente_sac} - ${p.clientes.nombre_comercial}`,
+        zona: p.clientes.zona.nombre_zona,
+        vendedor: p.vendedor.nombre_completo,
+        repartidor: p.repartidor?.nombre_completo ?? 'Sin asignar',
+        kilos: res.kgEfectivos,
+        total_bs: res.totalBs,
+        metodo_pago: modalidad,
+        estado_cobro: cobroLabel,
+        monto_cobrado_bs:
+          p.monto_cobrado_bs !== null && p.monto_cobrado_bs !== undefined
+            ? Number(p.monto_cobrado_bs)
+            : '',
+      };
+    });
+  };
+
+  const handleExportarExcel = () => {
+    const filas = construirFilasExportacion();
+    exportarHistorialCobrosExcel(filas, etiquetaFechaActiva);
+    setToastFeedback(
+      `Excel descargado con ${filas.length} registro(s) del filtro actual.`
+    );
+  };
+
+  const handleExportarCsv = () => {
+    const filas = construirFilasExportacion();
+    const headers = [
+      'Nota',
+      'Pedido',
+      'Fecha',
+      'Estado',
+      'Cliente',
+      'Zona',
+      'Vendedor',
+      'Repartidor',
+      'Kilos',
+      'Total Bs',
+      'Metodo Pago',
+      'Estado Cobro',
+      'Monto Cobrado Bs',
+    ];
+    const lines = [
+      headers.join(','),
+      ...filas.map((f) =>
+        [
+          escapeCsvField(f.nota),
+          escapeCsvField(f.pedido),
+          escapeCsvField(f.fecha),
+          escapeCsvField(f.estado_pedido),
+          escapeCsvField(f.cliente),
+          escapeCsvField(f.zona),
+          escapeCsvField(f.vendedor),
+          escapeCsvField(f.repartidor),
+          f.kilos.toFixed(3),
+          f.total_bs.toFixed(2),
+          escapeCsvField(f.metodo_pago),
+          escapeCsvField(f.estado_cobro),
+          typeof f.monto_cobrado_bs === 'number'
+            ? f.monto_cobrado_bs.toFixed(2)
+            : '',
+        ].join(',')
+      ),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `EUROALIMENTOS_HISTORIAL_COBROS_${hoyBolivia}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setToastFeedback(
+      `CSV descargado con ${filas.length} registro(s) del filtro actual.`
+    );
+  };
+
   const abrirModalEdicion = (pedido: PedidoAuditoriaAdmin) => {
-    setMenuAbiertoId(null);
     setPedidoEditar(pedido);
     setObservacionesEdit(pedido.observaciones ?? '');
     setErrorEdicion(null);
@@ -677,16 +883,20 @@ export function AuditorVentasAdminClient({
             };
           });
 
-          return {
+          const actualizadoItem = {
             ...item,
             observaciones: resultado.observaciones,
             detalle_pedidos: nuevosDetalles,
           };
+          if (pedidoAuditar?.id_pedido === item.id_pedido) {
+            setPedidoAuditar(actualizadoItem);
+          }
+          return actualizadoItem;
         })
       );
 
       setToastFeedback(
-        `Orden #${formatPedidoCode(pedidoEditar.id_pedido)} actualizada correctamente en el registro de auditoría.`
+        `Orden #${formatPedidoCode(pedidoEditar.id_pedido)} actualizada correctamente.`
       );
       setPedidoEditar(null);
       router.refresh();
@@ -700,17 +910,11 @@ export function AuditorVentasAdminClient({
   };
 
   const abrirModalAnulacion = (pedido: PedidoAuditoriaAdmin) => {
-    setMenuAbiertoId(null);
     setPedidoAnular(pedido);
     setPasoAnulacion(1);
     setMotivoRebote('');
     setConfirmacionSegura(false);
     setErrorAnulacion(null);
-  };
-
-  const handleReimprimirNota = (pedido: PedidoAuditoriaAdmin) => {
-    setMenuAbiertoId(null);
-    router.push(`/despacho/imprimir/${pedido.id_pedido}`);
   };
 
   const confirmarAnulacionRebote = async () => {
@@ -752,11 +956,18 @@ export function AuditorVentasAdminClient({
       };
 
       setPedidosInternos((prev) =>
-        prev.map((item) =>
-          item.id_pedido === pedidoAnular.id_pedido
-            ? { ...item, estado: 'ANULADO', anulacion: nuevaAnulacion }
-            : item
-        )
+        prev.map((item) => {
+          if (item.id_pedido !== pedidoAnular.id_pedido) return item;
+          const actualizado = {
+            ...item,
+            estado: 'ANULADO' as const,
+            anulacion: nuevaAnulacion,
+          };
+          if (pedidoAuditar?.id_pedido === item.id_pedido) {
+            setPedidoAuditar(actualizado);
+          }
+          return actualizado;
+        })
       );
 
       const labelNota =
@@ -780,208 +991,19 @@ export function AuditorVentasAdminClient({
     }
   };
 
-  const renderMenuTresPuntos = (
-    pedido: PedidoAuditoriaAdmin,
-    alineacion: 'right' | 'top' = 'right'
-  ) => {
-    const abierto = menuAbiertoId === pedido.id_pedido;
-    const puedeEditar = pedido.estado !== 'ANULADO';
-    const puedeAnular =
-      pedido.estado === 'DESPACHADO' && perfilAdmin.puede_anular_despachos;
-    const notaPad = formatNota(pedido.nro_nota_venta);
-
-    return (
-      <div
-        className="relative inline-block text-left"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setMenuAbiertoId(abierto ? null : pedido.id_pedido);
-          }}
-          aria-haspopup="menu"
-          aria-expanded={abierto}
-          aria-label={`Más opciones para ${
-            notaPad ? `Nota ${notaPad}` : formatPedidoCode(pedido.id_pedido)
-          }`}
-          className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border-2 transition-all ${
-            abierto
-              ? 'border-slate-900 bg-slate-900 text-[#FFCD00] shadow-sm'
-              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-100'
-          }`}
-        >
-          <MoreVertical className="h-5 w-5" strokeWidth={2.2} />
-        </button>
-
-        {abierto && (
-          <>
-            <div
-              className="fixed inset-0 z-30"
-              onClick={(e) => {
-                e.stopPropagation();
-                setMenuAbiertoId(null);
-              }}
-            />
-
-            <div
-              role="menu"
-              className={`absolute right-0 ${
-                alineacion === 'top' ? 'bottom-full mb-2' : 'mt-2'
-              } z-40 w-60 overflow-hidden rounded-2xl border-2 border-slate-200 bg-white shadow-2xl`}
-            >
-              <div className="flex items-center justify-between border-b-2 border-[#FFCD00] bg-slate-900 px-3.5 py-2 text-white">
-                <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-300">
-                  Opciones de Venta
-                </span>
-                <span className="font-mono text-[11px] font-extrabold text-[#FFCD00]">
-                  #{formatPedidoCode(pedido.id_pedido)}
-                </span>
-              </div>
-
-              <div className="space-y-1 p-1.5">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuAbiertoId(null);
-                    setPedidoAuditar(pedido);
-                  }}
-                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100"
-                >
-                  <Eye
-                    className="h-4 w-4 shrink-0 text-slate-600"
-                    strokeWidth={2.2}
-                  />
-                  <div>
-                    <div className="text-slate-900">Ver detalle completo</div>
-                    <div className="text-[10px] font-normal text-slate-500">
-                      Pesaje, cortesías y trazabilidad
-                    </div>
-                  </div>
-                </button>
-
-                {puedeEditar && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => abrirModalEdicion(pedido)}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100"
-                  >
-                    <Edit3
-                      className="h-4 w-4 shrink-0 text-amber-600"
-                      strokeWidth={2.2}
-                    />
-                    <div>
-                      <div className="text-slate-900">Editar orden / pesos</div>
-                      <div className="text-[10px] font-normal text-slate-500">
-                        Ajustar kilos o notas internas
-                      </div>
-                    </div>
-                  </button>
-                )}
-
-                {pedido.estado === 'DESPACHADO' && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => handleReimprimirNota(pedido)}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100"
-                  >
-                    <Printer
-                      className="h-4 w-4 shrink-0 text-slate-600"
-                      strokeWidth={2.2}
-                    />
-                    <div>
-                      <div className="text-slate-900">
-                        Reimprimir comprobante
-                      </div>
-                      <div className="text-[10px] font-normal text-slate-500">
-                        Ticket térmico Epson 58mm / 80mm
-                      </div>
-                    </div>
-                  </button>
-                )}
-
-                {puedeAnular && (
-                  <>
-                    <div className="my-1 border-t border-slate-200" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => abrirModalAnulacion(pedido)}
-                      className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl bg-red-50/70 px-3 py-2 text-left text-xs font-extrabold text-[#C8102E] transition-colors hover:bg-red-100"
-                    >
-                      <RotateCcw
-                        className="h-4 w-4 shrink-0 text-[#C8102E]"
-                        strokeWidth={2.2}
-                      />
-                      <div>
-                        <div>Anular venta por rebote</div>
-                        <div className="text-[10px] font-normal text-red-700">
-                          Requiere confirmación y motivo
-                        </div>
-                      </div>
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-    );
-  };
-
-  const renderEstadoBadge = (estado: EstadoPedidoEnum) => {
-    switch (estado) {
-      case 'DESPACHADO':
-        return (
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">
-            <CheckCircle2
-              className="h-3.5 w-3.5 shrink-0 text-emerald-600"
-              strokeWidth={2.2}
-            />
-            DESPACHADO
-          </span>
-        );
-      case 'PENDIENTE':
-        return (
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800">
-            <Clock
-              className="h-3.5 w-3.5 shrink-0 text-amber-600"
-              strokeWidth={2.2}
-            />
-            PENDIENTE
-          </span>
-        );
-      case 'ANULADO':
-        return (
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-[#C8102E]">
-            <Ban
-              className="h-3.5 w-3.5 shrink-0 text-[#C8102E]"
-              strokeWidth={2.2}
-            />
-            ANULADO
-          </span>
-        );
-    }
-  };
-
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-4 pb-6 text-slate-900">
+    <div className="mx-auto w-full max-w-7xl space-y-4 pb-10 text-black">
       {toastFeedback && (
         <div
           role="status"
-          className="flex items-center justify-between gap-3 rounded-xl border-l-4 border-[#FFCD00] bg-slate-900 px-4 py-3 text-white shadow-lg"
+          className="flex items-center justify-between gap-3 rounded-xl border-l-4 border-[#FFCD00] bg-black px-4 py-3 text-white shadow-lg"
         >
           <div className="flex items-center gap-2.5 text-sm">
             <CheckCircle2
               className="h-5 w-5 shrink-0 text-[#FFCD00]"
               strokeWidth={2.2}
             />
-            <span className="font-medium">{toastFeedback}</span>
+            <span className="font-semibold">{toastFeedback}</span>
           </div>
           <button
             type="button"
@@ -995,61 +1017,337 @@ export function AuditorVentasAdminClient({
       )}
 
       {/* ====================================================================
-          1. BARRA DE CONTEXTO COMPACTA (SIN HEADER ROJO DUPLICADO)
+          1. CABECERA EJECUTIVA + ACCIONES DE EXPORTACIÓN
       ==================================================================== */}
-      <header className="flex flex-col justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs sm:flex-row sm:items-center">
+      <header className="flex flex-col justify-between gap-3 rounded-2xl border-2 border-black/15 bg-white px-5 py-4 shadow-xs sm:flex-row sm:items-center">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-2.5 w-2.5 rounded-xs bg-[#C8102E] ring-2 ring-[#FFCD00]" />
-            <h1 className="text-base font-black tracking-tight text-slate-900 sm:text-lg">
-              Auditoría de Ventas y Rebotes
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-block h-3 w-3 rounded-xs bg-[#A30D11] ring-2 ring-[#FFCD00]" />
+            <h1 className="text-lg font-black tracking-tight text-black sm:text-xl">
+              Pedidos, Historial y Cierre de Caja
             </h1>
+            <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-black">
+              {etiquetaFechaActiva}
+            </span>
           </div>
-          <p className="mt-0.5 text-xs font-medium text-slate-500 sm:text-sm">
-            Control general de pedidos, comparativa de pesaje y anulación por
-            devolución (Soft Delete)
+          <p className="mt-1 text-xs font-medium text-slate-600 sm:text-sm">
+            Control de preventas, despachos, cobros en ruta y anulación por
+            rebote ({pedidosInternos.length} registros cargados)
           </p>
         </div>
 
-        <div
-          className={`inline-flex items-center gap-2 self-start whitespace-nowrap rounded-xl border px-3 py-1.5 font-mono text-xs font-bold sm:self-center ${
-            perfilAdmin.puede_anular_despachos
-              ? 'border-slate-900 bg-slate-900 text-white'
-              : 'border-slate-200 bg-slate-100 text-slate-700'
-          }`}
-        >
-          <span
-            className={`h-2 w-2 rounded-full ${
-              perfilAdmin.puede_anular_despachos
-                ? 'bg-emerald-400'
-                : 'bg-amber-500'
-            }`}
-          />
-          <span>
-            {perfilAdmin.cargo_gerencial} • Rebotes:{' '}
-            {perfilAdmin.puede_anular_despachos ? 'Habilitado' : 'Solo lectura'}
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={pedidosFiltrados.length === 0}
+            onClick={handleExportarExcel}
+            className="touch-manipulation inline-flex min-h-[44px] items-center gap-2 rounded-xl border-b-4 border-black bg-[#A30D11] px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm transition hover:bg-[#870a0d] active:translate-y-[1px] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-[#FFCD00]" />
+            <span>Exportar Excel</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={pedidosFiltrados.length === 0}
+            onClick={handleExportarCsv}
+            className="touch-manipulation inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-black bg-white px-3.5 py-2 text-xs font-extrabold uppercase tracking-wide text-black transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Download className="h-4 w-4 text-[#A30D11]" />
+            <span>CSV</span>
+          </button>
         </div>
       </header>
 
       {/* ====================================================================
-          2. BARRA DE BÚSQUEDA, FILTROS AVANZADOS Y RESUMEN EN LÍNEA
+          2. 4 TARJETAS KPI DE CIERRE DE CAJA (EXCLUYENDO ANULADOS)
       ==================================================================== */}
-      <section className="overflow-hidden rounded-2xl border-2 border-slate-200/90 bg-white shadow-xs">
+      <section
+        aria-label="Indicadores de Cierre de Caja"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      >
+        {/* KPI 1: Total Vendido / Despachado + Kilos */}
+        <article className="rounded-2xl border-2 border-black bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[11px] font-black uppercase tracking-wider text-slate-600">
+              Total Vendido / Despachado
+            </span>
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#A30D11] text-white">
+              <Scale className="h-4 w-4 text-[#FFCD00]" strokeWidth={2.4} />
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-2xl font-black tracking-tight tabular-nums text-black">
+            {formatBs(kpisCaja.totalVendidoBs)}
+          </p>
+          <div className="mt-1.5 flex items-center justify-between text-xs font-bold text-slate-700">
+            <span className="font-mono tabular-nums text-[#A30D11]">
+              {formatKg(kpisCaja.totalKilosKg)}
+            </span>
+            <span className="text-slate-500">
+              {kpisCaja.ordenesActivas} orden(es)
+            </span>
+          </div>
+        </article>
+
+        {/* KPI 2: Cobrado en Efectivo */}
+        <article className="rounded-2xl border-2 border-emerald-600/40 bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[11px] font-black uppercase tracking-wider text-emerald-900">
+              Cobrado en Efectivo
+            </span>
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
+              <Banknote className="h-5 w-5" strokeWidth={2.2} />
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-2xl font-black tracking-tight tabular-nums text-emerald-900">
+            {formatBs(kpisCaja.cobradoEfectivoBs)}
+          </p>
+          <p className="mt-1.5 text-xs font-semibold text-slate-600">
+            {kpisCaja.cantEfectivo} nota(s) rendida(s) en caja
+          </p>
+        </article>
+
+        {/* KPI 3: Cobrado en QR */}
+        <article className="rounded-2xl border-2 border-sky-600/40 bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[11px] font-black uppercase tracking-wider text-sky-900">
+              Cobrado en QR
+            </span>
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-100 text-sky-800">
+              <QrCode className="h-5 w-5" strokeWidth={2.2} />
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-2xl font-black tracking-tight tabular-nums text-sky-900">
+            {formatBs(kpisCaja.cobradoQrBs)}
+          </p>
+          <p className="mt-1.5 text-xs font-semibold text-slate-600">
+            {kpisCaja.cantQr} transferencia(s) bancaria(s)
+          </p>
+        </article>
+
+        {/* KPI 4: Por Cobrar / Crédito */}
+        <article className="rounded-2xl border-2 border-amber-500/60 bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[11px] font-black uppercase tracking-wider text-amber-950">
+              Por Cobrar / Crédito
+            </span>
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-900">
+              <Wallet className="h-5 w-5" strokeWidth={2.2} />
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-2xl font-black tracking-tight tabular-nums text-[#A30D11]">
+            {formatBs(kpisCaja.porCobrarCreditoBs)}
+          </p>
+          <p className="mt-1.5 text-xs font-semibold text-slate-600">
+            {kpisCaja.cantPorCobrar} orden(es) pendientes o crédito
+          </p>
+        </article>
+      </section>
+
+      {/* ====================================================================
+          3. BARRA DE FILTROS INTUITIVA "1-CLIC" (3 FILAS ERGONÓMICAS)
+      ==================================================================== */}
+      <section
+        aria-label="Filtros rápidos de auditoría y cobros"
+        className="overflow-hidden rounded-2xl border-2 border-black/15 bg-white shadow-xs"
+      >
         <div className="flex h-1.5 w-full">
-          <div className="w-2/3 bg-[#C8102E]" />
-          <div className="w-1/3 bg-[#FFCD00]" />
+          <div className="w-2/3 bg-[#A30D11]" />
+          <div className="w-1/3 bg-black" />
         </div>
 
         <div className="space-y-3.5 p-4">
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-            <div className="relative lg:col-span-5">
+          {/* FILA 1: Pestañas de Estado con Contadores en Vivo */}
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                {
+                  id: 'TODOS',
+                  label: 'Todos',
+                  count: contadoresEstado.TODOS,
+                  activeClass: 'border-black bg-black text-white',
+                  inactiveClass:
+                    'border-slate-300 bg-white text-black hover:bg-slate-50',
+                },
+                {
+                  id: 'PENDIENTE',
+                  label: 'Pendientes',
+                  count: contadoresEstado.PENDIENTE,
+                  activeClass: 'border-amber-700 bg-amber-600 text-white',
+                  inactiveClass:
+                    'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100',
+                },
+                {
+                  id: 'DESPACHADO',
+                  label: 'Despachados',
+                  count: contadoresEstado.DESPACHADO,
+                  activeClass: 'border-sky-800 bg-sky-700 text-white',
+                  inactiveClass:
+                    'border-sky-300 bg-sky-50 text-sky-950 hover:bg-sky-100',
+                },
+                {
+                  id: 'ENTREGADO',
+                  label: 'Entregados',
+                  count: contadoresEstado.ENTREGADO,
+                  activeClass: 'border-emerald-800 bg-emerald-700 text-white',
+                  inactiveClass:
+                    'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100',
+                },
+                {
+                  id: 'ANULADO',
+                  label: 'Anulados',
+                  count: contadoresEstado.ANULADO,
+                  activeClass: 'border-[#A30D11] bg-[#A30D11] text-white',
+                  inactiveClass:
+                    'border-red-300 bg-red-50 text-[#A30D11] hover:bg-red-100',
+                },
+              ] as const
+            ).map((tab) => {
+              const activo = filtroEstado === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setFiltroEstado(tab.id);
+                    setPaginaActual(1);
+                  }}
+                  className={`touch-manipulation inline-flex min-h-[42px] items-center gap-2 rounded-xl border-2 px-3.5 text-xs font-extrabold transition ${
+                    activo ? tab.activeClass : tab.inactiveClass
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-black tabular-nums ${
+                      activo
+                        ? 'bg-white/20 text-white'
+                        : 'bg-black/10 text-black'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* FILA 2: Filtros Rápidos de Fecha + Método de Cobro */}
+          <div className="flex flex-col gap-3 border-t border-slate-200 pt-3 lg:flex-row lg:items-center lg:justify-between">
+            {/* Fecha de ingreso/operación */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 pr-1 font-mono text-[11px] font-black uppercase text-black">
+                <Calendar className="h-3.5 w-3.5 text-[#A30D11]" />
+                <span>Fecha:</span>
+              </span>
+
+              {(
+                [
+                  { id: 'HOY', label: 'Hoy' },
+                  { id: 'AYER', label: 'Ayer' },
+                  { id: '7DIAS', label: 'Últimos 7 días' },
+                  { id: 'TODOS', label: 'Todo el historial' },
+                ] as const
+              ).map((pill) => {
+                const activo = filtroFecha === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => {
+                      setFiltroFecha(pill.id);
+                      setFechaExacta('');
+                      setPaginaActual(1);
+                    }}
+                    className={`touch-manipulation min-h-[38px] rounded-xl border-2 px-3 text-xs font-extrabold transition ${
+                      activo
+                        ? 'border-[#A30D11] bg-[#A30D11] text-white shadow-xs'
+                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+
+              <div className="flex items-center gap-1.5 pl-1">
+                <input
+                  type="date"
+                  aria-label="Consultar día puntual de cierre de caja"
+                  value={fechaExacta}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFechaExacta(val);
+                    setFiltroFecha(val ? 'EXACTA' : 'TODOS');
+                    setPaginaActual(1);
+                  }}
+                  className={`min-h-[38px] rounded-xl border-2 px-2.5 font-mono text-xs font-bold tabular-nums focus:border-[#A30D11] focus:outline-none ${
+                    filtroFecha === 'EXACTA'
+                      ? 'border-[#A30D11] bg-red-50 text-black'
+                      : 'border-slate-300 bg-slate-50 text-black'
+                  }`}
+                />
+                {filtroFecha === 'EXACTA' && fechaExacta && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFechaExacta('');
+                      setFiltroFecha('TODOS');
+                      setPaginaActual(1);
+                    }}
+                    aria-label="Limpiar fecha exacta"
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-2.5 text-xs font-bold text-black hover:bg-slate-200"
+                  >
+                    <X className="h-3.5 w-3.5 text-[#A30D11]" />
+                    <span>Quitar</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Método de Cobro */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="pr-1 font-mono text-[11px] font-black uppercase text-black">
+                Cobro:
+              </span>
+              {(
+                [
+                  { id: 'TODOS', label: 'Todos' },
+                  { id: 'EFECTIVO', label: 'Efectivo' },
+                  { id: 'QR', label: 'QR' },
+                  { id: 'CREDITO_PENDIENTE', label: 'Crédito / Pendiente' },
+                ] as const
+              ).map((cobroOpt) => {
+                const activo = filtroCobro === cobroOpt.id;
+                return (
+                  <button
+                    key={cobroOpt.id}
+                    type="button"
+                    onClick={() => {
+                      setFiltroCobro(cobroOpt.id);
+                      setPaginaActual(1);
+                    }}
+                    className={`touch-manipulation min-h-[38px] rounded-xl border-2 px-3 text-xs font-extrabold transition ${
+                      activo
+                        ? 'border-black bg-black text-white'
+                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
+                    }`}
+                  >
+                    {cobroOpt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* FILA 3: Buscador Instantáneo + Botón Restablecer Filtros */}
+          <div className="flex flex-col gap-2.5 border-t border-slate-200 pt-3 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
               <label htmlFor="buscador-auditoria" className="sr-only">
-                Buscar por nota, pedido, cliente o producto
+                Buscar por N° Nota, cliente, vendedor o repartidor
               </label>
               <Search
-                className="pointer-events-none absolute top-1/2 left-3.5 h-5 w-5 -translate-y-1/2 text-slate-400"
-                strokeWidth={2}
+                className="pointer-events-none absolute top-1/2 left-3.5 h-5 w-5 -translate-y-1/2 text-slate-500"
+                strokeWidth={2.2}
               />
               <input
                 id="buscador-auditoria"
@@ -1059,8 +1357,8 @@ export function AuditorVentasAdminClient({
                   setBusqueda(e.target.value);
                   setPaginaActual(1);
                 }}
-                placeholder="N° Nota, #PED, Cliente SAC o Producto..."
-                className="min-h-[48px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 pr-9 pl-11 text-base text-slate-900 shadow-inner transition-all placeholder:text-slate-400 focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
+                placeholder="Buscar por N° Nota (ej. 1033), cliente, vendedor o repartidor..."
+                className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-slate-50/70 pr-10 pl-11 text-sm font-semibold text-black shadow-inner transition focus:border-[#A30D11] focus:bg-white focus:outline-none sm:text-base"
               />
               {busqueda && (
                 <button
@@ -1069,417 +1367,88 @@ export function AuditorVentasAdminClient({
                     setBusqueda('');
                     setPaginaActual(1);
                   }}
-                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
                   aria-label="Limpiar búsqueda"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 text-slate-500 hover:bg-slate-200 hover:text-black"
                 >
                   <X className="h-4 w-4" />
                 </button>
               )}
             </div>
 
-            <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center lg:col-span-7">
-              <div className="grid flex-1 grid-cols-2 gap-2">
-                <div className="relative">
-                  <span className="pointer-events-none absolute top-1.5 left-3 font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    Desde
-                  </span>
-                  <input
-                    type="date"
-                    aria-label="Fecha desde"
-                    value={fechaDesde}
-                    onChange={(e) => {
-                      setFechaDesde(e.target.value);
-                      setRangoRapido('CUSTOM');
-                      setPaginaActual(1);
-                    }}
-                    className="min-h-[48px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 px-3 pt-4 pb-1 font-mono text-sm tabular-nums text-slate-900 focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
-                  />
-                </div>
-                <div className="relative">
-                  <span className="pointer-events-none absolute top-1.5 left-3 font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    Hasta
-                  </span>
-                  <input
-                    type="date"
-                    aria-label="Fecha hasta"
-                    value={fechaHasta}
-                    onChange={(e) => {
-                      setFechaHasta(e.target.value);
-                      setRangoRapido('CUSTOM');
-                      setPaginaActual(1);
-                    }}
-                    className="min-h-[48px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 px-3 pt-4 pb-1 font-mono text-sm tabular-nums text-slate-900 focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
-                {(
-                  [
-                    { id: 'TODAS', label: 'Todas' },
-                    { id: 'HOY', label: 'Hoy' },
-                    { id: '7DIAS', label: 'Últimos 7 días' },
-                  ] as const
-                ).map((btn) => {
-                  const activo = rangoRapido === btn.id;
-                  return (
-                    <button
-                      key={btn.id}
-                      type="button"
-                      onClick={() => aplicarRangoRapido(btn.id)}
-                      className={`touch-manipulation min-h-[48px] whitespace-nowrap rounded-xl border-2 px-3 text-xs font-bold transition-all ${
-                        activo
-                          ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {btn.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-3 border-t border-slate-100 pt-2 xl:flex-row xl:items-center xl:justify-between">
-            <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-3">
-              <div className="relative min-w-0">
-                <User
-                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-                  strokeWidth={2}
-                />
-                <select
-                  aria-label="Filtrar por vendedor"
-                  value={filtroVendedor}
-                  onChange={(e) => {
-                    setFiltroVendedor(e.target.value);
-                    setPaginaActual(1);
-                  }}
-                  className="min-h-[48px] w-full max-w-full truncate rounded-xl border-2 border-slate-200 bg-slate-50/60 pr-3 pl-9 text-sm font-medium text-slate-800 focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
-                >
-                  <option value="TODOS">Vendedor: Todos</option>
-                  {opcionesVendedores.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.nombre}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="relative min-w-0">
-                <MapPin
-                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-                  strokeWidth={2}
-                />
-                <select
-                  aria-label="Filtrar por zona o mercado"
-                  value={filtroZona}
-                  onChange={(e) => {
-                    setFiltroZona(e.target.value);
-                    setPaginaActual(1);
-                  }}
-                  className="min-h-[48px] w-full max-w-full truncate rounded-xl border-2 border-slate-200 bg-slate-50/60 pr-3 pl-9 text-sm font-medium text-slate-800 focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
-                >
-                  <option value="TODAS">Zona / Mercado: Todas</option>
-                  {opcionesZonas.map((z) => (
-                    <option key={z.id} value={z.id}>
-                      {z.nombre}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="relative min-w-0">
-                <Package
-                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-                  strokeWidth={2}
-                />
-                <select
-                  aria-label="Filtrar por producto"
-                  value={filtroProducto}
-                  onChange={(e) => {
-                    setFiltroProducto(e.target.value);
-                    setPaginaActual(1);
-                  }}
-                  className="min-h-[48px] w-full max-w-full truncate rounded-xl border-2 border-slate-200 bg-slate-50/60 pr-3 pl-9 text-sm font-medium text-slate-800 focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
-                >
-                  <option value="TODOS">Producto: Todos</option>
-                  {opcionesProductos.map((pr) => (
-                    <option key={pr.id} value={pr.id}>
-                      {pr.nombre}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 font-mono text-[11px] font-bold uppercase text-slate-500">
-                  Modalidad:
-                </span>
-                {(
-                  [
-                    { id: 'TODOS', label: 'Todos' },
-                    { id: 'CONTADO', label: 'CONTADO' },
-                    { id: 'CREDITO', label: 'CRÉDITO' },
-                  ] as const
-                ).map((pagoOpt) => (
-                  <button
-                    key={pagoOpt.id}
-                    type="button"
-                    onClick={() => {
-                      setFiltroPago(pagoOpt.id);
-                      setPaginaActual(1);
-                    }}
-                    className={`touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all ${
-                      filtroPago === pagoOpt.id
-                        ? 'border-[#C8102E] bg-[#C8102E] text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {pagoOpt.id === 'CONTADO' && (
-                      <Banknote className="h-3.5 w-3.5" />
-                    )}
-                    {pagoOpt.id === 'CREDITO' && (
-                      <CreditCard className="h-3.5 w-3.5" />
-                    )}
-                    <span>{pagoOpt.label}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 font-mono text-[11px] font-bold uppercase text-slate-500">
-                  Cobro:
-                </span>
-                {(
-                  [
-                    { id: 'TODOS', label: 'Todos' },
-                    { id: 'PENDIENTE', label: 'Pendiente' },
-                    { id: 'EFECTIVO', label: 'Efectivo' },
-                    { id: 'QR', label: 'QR' },
-                    { id: 'POR_COBRAR', label: 'Por Cobrar' },
-                  ] as const
-                ).map((cobroOpt) => (
-                  <button
-                    key={cobroOpt.id}
-                    type="button"
-                    onClick={() => {
-                      setFiltroCobro(cobroOpt.id);
-                      setPaginaActual(1);
-                    }}
-                    className={`touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all ${
-                      filtroCobro === cobroOpt.id
-                        ? 'border-slate-900 bg-slate-900 text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>{cobroOpt.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-1 xl:pb-0">
+            {hayFiltrosActivos && (
               <button
                 type="button"
-                onClick={() => {
-                  setFiltroEstado('TODOS');
-                  setPaginaActual(1);
-                }}
-                className={`touch-manipulation flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border-2 px-3 text-xs font-bold transition-all ${
-                  filtroEstado === 'TODOS'
-                    ? 'border-slate-900 bg-slate-900 text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
+                onClick={restablecerTodosFiltros}
+                className="touch-manipulation inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-[#A30D11] bg-red-50 px-4 text-xs font-black uppercase tracking-wide text-[#A30D11] transition hover:bg-[#A30D11] hover:text-white"
               >
-                <span>Todos</span>
-                <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-slate-900">
-                  {contadoresEstado.TODOS}
-                </span>
+                <RotateCcw className="h-4 w-4" />
+                <span>Restablecer todos los filtros</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setFiltroEstado('DESPACHADO');
-                  setPaginaActual(1);
-                }}
-                className={`touch-manipulation flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border-2 px-3 text-xs font-bold transition-all ${
-                  filtroEstado === 'DESPACHADO'
-                    ? 'border-emerald-800 bg-emerald-700 text-white'
-                    : 'border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70'
-                }`}
-              >
-                <span>DESPACHADO</span>
-                <span
-                  className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums ${
-                    filtroEstado === 'DESPACHADO'
-                      ? 'bg-emerald-900 text-emerald-100'
-                      : 'bg-emerald-200/80 text-emerald-950'
-                  }`}
-                >
-                  {contadoresEstado.DESPACHADO}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setFiltroEstado('PENDIENTE');
-                  setPaginaActual(1);
-                }}
-                className={`touch-manipulation flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border-2 px-3 text-xs font-bold transition-all ${
-                  filtroEstado === 'PENDIENTE'
-                    ? 'border-amber-700 bg-amber-600 text-white'
-                    : 'border-amber-200 bg-amber-50/80 text-amber-900 hover:bg-amber-100/80'
-                }`}
-              >
-                <span>PENDIENTE</span>
-                <span
-                  className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums ${
-                    filtroEstado === 'PENDIENTE'
-                      ? 'bg-amber-900 text-amber-100'
-                      : 'bg-amber-200/80 text-amber-950'
-                  }`}
-                >
-                  {contadoresEstado.PENDIENTE}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setFiltroEstado('ANULADO');
-                  setPaginaActual(1);
-                }}
-                className={`touch-manipulation flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border-2 px-3 text-xs font-bold transition-all ${
-                  filtroEstado === 'ANULADO'
-                    ? 'border-red-900 bg-[#C8102E] text-white'
-                    : 'border-red-200 bg-red-50/70 text-[#C8102E] hover:bg-red-100/70'
-                }`}
-              >
-                <span
-                  className={
-                    filtroEstado !== 'ANULADO'
-                      ? 'line-through decoration-red-400'
-                      : ''
-                  }
-                >
-                  ANULADO
-                </span>
-                <span
-                  className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums ${
-                    filtroEstado === 'ANULADO'
-                      ? 'bg-red-950 text-red-100'
-                      : 'bg-red-200/80 text-red-950'
-                  }`}
-                >
-                  {contadoresEstado.ANULADO}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs sm:text-sm">
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-slate-500">Órdenes:</span>
-              <strong className="font-mono font-extrabold tabular-nums text-slate-900">
-                {metricasLinea.totalOrdenes}
-              </strong>
-            </div>
-            <span className="hidden text-slate-300 sm:inline">|</span>
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-slate-500">Kg Estimados:</span>
-              <strong className="font-mono font-bold tabular-nums text-slate-800">
-                {formatKg(metricasLinea.kgEstimados)}
-              </strong>
-            </div>
-            <span className="hidden text-slate-300 sm:inline">|</span>
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-slate-500">
-                Kg Reales Vendidos:
-              </span>
-              <strong className="font-mono font-extrabold tabular-nums text-emerald-700">
-                {formatKg(metricasLinea.kgRealesVendidos)}
-              </strong>
-            </div>
-            <span className="hidden text-slate-300 sm:inline">|</span>
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-slate-500">Kg Cortesía:</span>
-              <strong className="font-mono font-bold tabular-nums text-amber-700">
-                {formatKg(metricasLinea.kgCortesia)}
-              </strong>
-            </div>
-            <span className="hidden text-slate-300 sm:inline">|</span>
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-slate-500">
-                Total Facturado:
-              </span>
-              <strong className="rounded-md border border-[#FFCD00] bg-[#FFCD00]/25 px-2 py-0.5 font-mono font-extrabold tabular-nums text-[#C8102E]">
-                {formatBs(metricasLinea.totalFacturadoBs)}
-              </strong>
-            </div>
+            )}
           </div>
         </div>
       </section>
 
       {/* ====================================================================
-          3. TABLA PAGINADA (DESKTOP lg:) Y TARJETAS (MÓVIL <1024px)
+          4. LISTADO ESCANEABLE (TABLA DESKTOP + TARJETAS MÓVIL)
       ==================================================================== */}
-      <section className="overflow-visible rounded-2xl border-2 border-slate-200/90 bg-white shadow-xs">
+      <section className="overflow-hidden rounded-2xl border-2 border-black/15 bg-white shadow-xs">
         {pedidosPaginados.length === 0 ? (
-          <div className="space-y-2 p-10 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-slate-100 text-slate-400">
+          <div className="space-y-3 p-10 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-300 bg-slate-100 text-black">
               <Filter className="h-6 w-6" />
             </div>
-            <h3 className="text-base font-bold text-slate-900">
-              No se encontraron órdenes con los filtros aplicados
+            <h3 className="text-base font-black text-black">
+              No hay pedidos que coincidan con los filtros activos
             </h3>
-            <p className="mx-auto max-w-md text-sm text-slate-500">
-              Intenta ampliar el rango de fechas o limpiar la búsqueda por
-              código SAC, número de nota o producto.
+            <p className="mx-auto max-w-md text-xs font-medium text-slate-600 sm:text-sm">
+              Filtro de fecha actual: <strong>{etiquetaFechaActiva}</strong>.
+              Si buscas pedidos de otro día o estado, limpia los filtros.
             </p>
+            {hayFiltrosActivos && (
+              <button
+                type="button"
+                onClick={restablecerTodosFiltros}
+                className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border-b-4 border-black bg-[#A30D11] px-5 text-xs font-black uppercase text-white transition hover:bg-[#870a0d]"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Restablecer todos los filtros</span>
+              </button>
+            )}
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
-              <span className="flex items-center gap-1.5">
-                <Eye className="h-3.5 w-3.5 text-[#C8102E]" />
-                <span>
-                  Toca cualquier venta para inspeccionar su detalle completo o
-                  usa el menú <strong className="text-slate-700">⋮</strong> para
-                  más acciones.
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-700">
+              <span>
+                Toca cualquier pedido para abrir el detalle completo línea por
+                línea, imprimir o anular.
+              </span>
+              <span className="font-mono text-[11px] font-bold text-black">
+                {pedidosFiltrados.length} pedido(s) encontrados
               </span>
             </div>
 
-            {/* VISTA ESCRITORIO: Tabla clickable + menú de 3 puntos */}
-            <div className="hidden overflow-visible lg:block">
+            {/* TABLA DESKTOP */}
+            <div className="hidden overflow-x-auto lg:block">
               <table className="w-full border-collapse text-left">
                 <thead>
-                  <tr className="border-b-4 border-[#FFCD00] bg-slate-900 font-mono text-[11px] uppercase tracking-wider text-white">
-                    <th className="px-3.5 py-3">Nota / Pago</th>
-                    <th className="px-3 py-3">Estado</th>
-                    <th className="px-3.5 py-3">Cliente y Zona</th>
-                    <th className="px-3 py-3">Equipo / Entrega</th>
-                    <th className="px-3.5 py-3">
-                      Comparativa Peso (Est. vs Real)
-                    </th>
-                    <th className="px-3.5 py-3 text-right">Total / Cobrado</th>
-                    <th className="w-16 px-3.5 py-3 text-right">Opciones</th>
+                  <tr className="border-b-4 border-[#A30D11] bg-black font-mono text-[11px] font-bold uppercase tracking-wider text-white">
+                    <th className="px-4 py-3.5">N° Nota / Fecha</th>
+                    <th className="px-3.5 py-3.5">Cliente y Zona</th>
+                    <th className="px-3.5 py-3.5">Vendedor / Repartidor</th>
+                    <th className="px-3.5 py-3.5 text-right">Kilos</th>
+                    <th className="px-3.5 py-3.5 text-right">Monto Total (Bs.)</th>
+                    <th className="px-3.5 py-3.5">Estado Pedido</th>
+                    <th className="px-4 py-3.5">Método / Estado Cobro</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
-                  {pedidosPaginados.map((pedido, idx) => {
-                    const resumen = calcularResumenPedido(pedido);
-                    const esAnulado = pedido.estado === 'ANULADO';
-                    const esPendiente = pedido.estado === 'PENDIENTE';
+                  {pedidosPaginados.map((pedido) => {
+                    const res = calcularResumenPedido(pedido);
                     const notaPad = formatNota(pedido.nro_nota_venta);
-                    const abrirHaciaArriba =
-                      pedidosPaginados.length > 2 &&
-                      idx >= pedidosPaginados.length - 2;
+                    const esAnulado = pedido.estado === 'ANULADO';
+                    const esSeleccionado =
+                      pedidoAuditar?.id_pedido === pedido.id_pedido;
 
                     return (
                       <tr
@@ -1493,255 +1462,113 @@ export function AuditorVentasAdminClient({
                             setPedidoAuditar(pedido);
                           }
                         }}
-                        className={`group cursor-pointer transition-colors ${
-                          esAnulado
-                            ? 'bg-red-50/25 hover:bg-red-50/60'
-                            : 'hover:bg-amber-50/40'
+                        className={`cursor-pointer transition-colors ${
+                          esSeleccionado
+                            ? 'bg-amber-50'
+                            : esAnulado
+                              ? 'bg-red-50/35 hover:bg-red-50/70'
+                              : 'hover:bg-slate-50'
                         }`}
                       >
-                        <td className="px-3.5 py-3 align-top">
-                          <div className="flex items-center gap-1.5 font-mono font-extrabold tabular-nums text-slate-900 transition-colors group-hover:text-[#C8102E]">
+                        <td className="px-4 py-3 align-top">
+                          <div className="font-mono text-sm font-black tabular-nums text-black">
                             {notaPad ? (
-                              <span className="inline-flex items-center gap-1">
-                                <span className="text-[#C8102E]">N°</span>
+                              <span>
+                                <span className="text-[#A30D11]">#</span>
                                 {notaPad}
                               </span>
                             ) : (
-                              <span className="font-semibold italic text-slate-400">
-                                Sin Nota
+                              <span className="text-[#A30D11]">
+                                #{formatPedidoCode(pedido.id_pedido)}
                               </span>
                             )}
-                            <ArrowUpRight className="h-3.5 w-3.5 text-[#C8102E] opacity-0 transition-opacity group-hover:opacity-100" />
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-xs font-semibold tabular-nums text-slate-600">
+                          {notaPad && (
+                            <div className="font-mono text-[11px] font-bold text-slate-500">
                               #{formatPedidoCode(pedido.id_pedido)}
-                            </span>
-                            {pedido.nro_documento_sac !== null &&
-                              pedido.nro_documento_sac !== undefined && (
-                                <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
-                                  SAC N° {pedido.nro_documento_sac}
-                                </span>
-                              )}
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1">
-                            {renderBadgeModalidad(pedido, 'sm')}
-                            {renderBadgeEstadoCobro(pedido.estado_cobro, 'sm')}
-                          </div>
-                          <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
-                            {formatFechaCortaBolivia(
-                              pedido.fecha_despacho ?? pedido.fecha_preventa
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="px-3 py-3 align-top">
-                          {renderEstadoBadge(pedido.estado)}
-                          {esAnulado && pedido.anulacion && (
-                            <div className="mt-1.5 inline-block rounded border border-red-200 bg-red-100/70 px-2 py-0.5 font-mono text-[11px] text-red-700">
-                              +
-                              {formatKg(
-                                pedido.anulacion.kilos_reingresados_total
-                              )}{' '}
-                              Kardex
                             </div>
                           )}
+                          <div className="mt-1 font-mono text-[11px] font-semibold tabular-nums text-slate-700">
+                            {formatFechaCortaBolivia(pedido.fecha_preventa)}
+                          </div>
                         </td>
 
-                        <td className="max-w-[240px] px-3.5 py-3 align-top">
-                          <div className="font-bold leading-snug text-slate-900">
+                        <td className="max-w-[230px] px-3.5 py-3 align-top">
+                          <div className="font-extrabold leading-snug text-black">
                             {pedido.clientes.nombre_comercial}
                           </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-slate-700">
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-black">
                               {pedido.clientes.codigo_cliente_sac}
                             </span>
-                            <span className="truncate text-xs text-slate-500">
+                            <span className="font-medium text-slate-600">
                               {pedido.clientes.zona.nombre_zona}
                             </span>
                           </div>
-                          <div className="mt-2 space-y-1 border-t border-slate-100 pt-1.5">
-                            {pedido.detalle_pedidos.map((det) => {
-                              const esCort = Boolean(
-                                det.es_cortesia ||
-                                  pedido.es_pedido_cortesia_pura
-                              );
-                              const kilosDet =
-                                pedido.estado === 'PENDIENTE'
-                                  ? det.kilos_estimados
-                                  : Number(
-                                      det.kilos_reales ??
-                                        det.kilos_estimados ??
-                                        0
-                                    );
-                              const esUnidad =
-                                String(
-                                  det.producto.unidad_medida ?? 'KILO'
-                                ).toUpperCase() === 'UNIDAD';
-                              const pesoUnidad =
-                                (det.producto.peso_unidad_kilos ?? 0) > 0
-                                  ? det.producto.peso_unidad_kilos!
-                                  : 0.5;
-                              const unidades = kilosDet / pesoUnidad;
-                              return (
-                                <div
-                                  key={det.id_detalle}
-                                  className="flex items-center justify-between gap-2 text-[11px]"
-                                >
-                                  <span className="truncate text-slate-700">
-                                    <span className="font-mono font-bold text-slate-500">
-                                      {det.producto.codigo_sku}
-                                    </span>{' '}
-                                    {det.producto.nombre_producto}
-                                  </span>
-                                  <span className="shrink-0 font-mono font-bold tabular-nums text-slate-800">
-                                    {kilosDet.toFixed(3)}kg
-                                    {esUnidad
-                                      ? ` (${unidades.toFixed(0)}u)`
-                                      : ''}
-                                    {esCort ? ' · 0.00 Bs' : ''}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
                         </td>
 
-                        <td className="max-w-[230px] space-y-1 px-3 py-3 align-top text-xs">
-                          <div className="text-slate-700">
-                            <span className="mr-1 font-mono text-[11px] uppercase text-slate-400">
+                        <td className="max-w-[210px] space-y-1 px-3.5 py-3 align-top text-xs">
+                          <div className="font-semibold text-black">
+                            <span className="mr-1 font-mono text-[10px] font-bold uppercase text-slate-500">
                               Vend:
                             </span>
-                            <span className="font-semibold">
-                              {pedido.vendedor.nombre_completo}
-                            </span>
-                            {pedido.registrado_por_nombre && (
-                              <span className="mt-0.5 block font-mono text-[10px] font-bold text-slate-600">
-                                Reg: {pedido.registrado_por_nombre}
-                              </span>
-                            )}
+                            {pedido.vendedor.nombre_completo}
                           </div>
                           <div className="text-slate-700">
-                            <span className="mr-1 font-mono text-[11px] uppercase text-slate-400">
-                              Desp:
+                            <span className="mr-1 font-mono text-[10px] font-bold uppercase text-slate-500">
+                              Rep:
                             </span>
-                            {pedido.despachador ? (
-                              <span className="font-semibold">
-                                {pedido.despachador.nombre_completo}
-                              </span>
-                            ) : (
-                              <span className="font-medium italic text-amber-700">
-                                Pendiente
-                              </span>
-                            )}
-                          </div>
-                          {pedido.repartidor && (
-                            <div className="text-slate-700">
-                              <span className="mr-1 font-mono text-[11px] uppercase text-slate-400">
-                                Rep:
-                              </span>
-                              <span className="font-semibold">
+                            {pedido.repartidor ? (
+                              <span className="font-semibold text-black">
                                 {pedido.repartidor.nombre_completo}
                               </span>
-                            </div>
-                          )}
-                          {pedido.observacion_entrega && (
-                            <div className="mt-1 rounded border border-amber-200 bg-amber-50/70 px-1.5 py-1 text-[11px] leading-snug text-amber-950">
-                              <strong className="font-mono text-[10px] uppercase">
-                                Obs. entrega:
-                              </strong>{' '}
-                              {pedido.observacion_entrega}
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="px-3.5 py-3 align-top font-mono text-xs tabular-nums">
-                          <div className="text-slate-500">
-                            Est:{' '}
-                            <span className="font-semibold">
-                              {formatKg(resumen.kgEstimados)}
-                            </span>
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                            <span className="text-[13px] font-extrabold text-slate-900">
-                              Real:{' '}
-                              {esPendiente
-                                ? '—'
-                                : formatKg(resumen.kgRealesTotales)}
-                            </span>
-                            {!esPendiente && resumen.variacionKg !== 0 && (
-                              <span
-                                className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-bold ${
-                                  resumen.variacionKg > 0
-                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                    : 'border-amber-200 bg-amber-50 text-amber-800'
-                                }`}
-                              >
-                                {resumen.variacionKg > 0
-                                  ? `+${resumen.variacionKg.toFixed(3)} kg`
-                                  : `${resumen.variacionKg.toFixed(3)} kg`}
+                            ) : (
+                              <span className="text-slate-400">
+                                Sin asignar
                               </span>
                             )}
                           </div>
-                          {resumen.kgCortesia > 0 && (
-                            <div className="mt-1">
-                              <span className="inline-flex items-center gap-1 rounded border border-[#FFCD00] bg-[#FFCD00]/30 px-1.5 py-0.5 text-[11px] font-bold text-slate-900">
-                                <Gift className="h-3 w-3 text-[#C8102E]" />+
-                                {resumen.kgCortesia.toFixed(3)} kg cort.
-                              </span>
-                            </div>
-                          )}
+                        </td>
+
+                        <td className="px-3.5 py-3 text-right align-top font-mono tabular-nums">
+                          <div className="text-xs font-extrabold text-black">
+                            {formatKg(res.kgEfectivos)}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            {pedido.estado === 'PENDIENTE'
+                              ? 'Estimado'
+                              : `Est: ${res.kgEstimados.toFixed(3)}`}
+                          </div>
                         </td>
 
                         <td className="px-3.5 py-3 text-right align-top font-mono tabular-nums">
                           <div
-                            className={`text-sm font-extrabold ${
+                            className={`text-sm font-black ${
                               esAnulado
-                                ? 'text-slate-400 line-through decoration-[#C8102E] decoration-2'
-                                : 'text-slate-900'
+                                ? 'text-slate-400 line-through decoration-[#A30D11] decoration-2'
+                                : 'text-black'
                             }`}
                           >
-                            {formatBs(resumen.totalBs)}
+                            {formatBs(res.totalBs)}
                           </div>
                           {!esAnulado &&
                             pedido.monto_cobrado_bs !== null &&
-                            pedido.monto_cobrado_bs !== undefined && (() => {
-                              const diferenciaCobro = Number(
-                                (pedido.monto_cobrado_bs - resumen.totalBs).toFixed(2)
-                              );
-                              const hayDiferencia = Math.abs(diferenciaCobro) >= 0.01;
-                              return (
-                                <div className="mt-1 space-y-0.5">
-                                  <div
-                                    className={`text-xs font-bold ${
-                                      hayDiferencia
-                                        ? 'text-amber-800'
-                                        : 'text-emerald-700'
-                                    }`}
-                                  >
-                                    Cobrado: {formatBs(pedido.monto_cobrado_bs)}
-                                  </div>
-                                  {hayDiferencia && (
-                                    <span className="inline-flex items-center rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-950">
-                                      Dif: {diferenciaCobro > 0 ? '+' : ''}
-                                      {formatBs(diferenciaCobro)}
-                                    </span>
-                                  )}
-                                </div>
-                              );
-                            })()}
-                          {esAnulado && (
-                            <span className="text-[10px] font-bold uppercase text-[#C8102E]">
-                              Anulado
-                            </span>
-                          )}
+                            pedido.monto_cobrado_bs !== undefined && (
+                              <div className="mt-0.5 text-[11px] font-bold text-emerald-700">
+                                Cobrado: {formatBs(pedido.monto_cobrado_bs)}
+                              </div>
+                            )}
                         </td>
 
-                        <td className="px-3.5 py-3 text-right align-top">
-                          {renderMenuTresPuntos(
-                            pedido,
-                            abrirHaciaArriba ? 'top' : 'right'
-                          )}
+                        <td className="px-3.5 py-3 align-top">
+                          {renderEstadoPedidoBadge(pedido)}
+                        </td>
+
+                        <td className="px-4 py-3 align-top">
+                          <div className="flex flex-col items-start gap-1">
+                            {renderBadgeEstadoCobro(pedido.estado_cobro, 'sm')}
+                            {renderBadgeModalidad(pedido, 'sm')}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1750,91 +1577,54 @@ export function AuditorVentasAdminClient({
               </table>
             </div>
 
-            {/* VISTA MÓVIL / TABLET: Tarjetas tappeables + menú de 3 puntos */}
-            <div className="divide-y-2 divide-slate-200 lg:hidden">
-              {pedidosPaginados.map((pedido, idx) => {
-                const resumen = calcularResumenPedido(pedido);
-                const esAnulado = pedido.estado === 'ANULADO';
-                const esPendiente = pedido.estado === 'PENDIENTE';
+            {/* VISTA MÓVIL / TABLET */}
+            <div className="divide-y divide-slate-200 lg:hidden">
+              {pedidosPaginados.map((pedido) => {
+                const res = calcularResumenPedido(pedido);
                 const notaPad = formatNota(pedido.nro_nota_venta);
-                const abrirHaciaArriba =
-                  pedidosPaginados.length > 2 &&
-                  idx >= pedidosPaginados.length - 2;
+                const esAnulado = pedido.estado === 'ANULADO';
 
                 return (
                   <article
                     key={pedido.id_pedido}
                     onClick={() => setPedidoAuditar(pedido)}
-                    className={`cursor-pointer space-y-3 p-4 transition-colors active:bg-slate-100/70 ${
+                    className={`cursor-pointer space-y-2.5 p-4 transition active:bg-slate-100 ${
                       esAnulado ? 'bg-red-50/30' : 'bg-white'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-base font-extrabold tabular-nums text-slate-900">
-                            {notaPad ? (
-                              <>
-                                <span className="text-[#C8102E]">N°</span>{' '}
-                                {notaPad}
-                              </>
-                            ) : (
-                              <span className="italic text-slate-400">
-                                Sin Nota
-                              </span>
-                            )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-base font-black text-black">
+                            {notaPad
+                              ? `#${notaPad}`
+                              : `#${formatPedidoCode(pedido.id_pedido)}`}
                           </span>
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-bold tabular-nums text-slate-700">
-                            #{formatPedidoCode(pedido.id_pedido)}
-                          </span>
-                          {pedido.nro_documento_sac !== null &&
-                            pedido.nro_documento_sac !== undefined && (
-                              <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
-                                SAC N° {pedido.nro_documento_sac}
-                              </span>
-                            )}
-                          {renderBadgeModalidad(pedido, 'sm')}
-                          {renderBadgeEstadoCobro(pedido.estado_cobro, 'sm')}
-                        </div>
-                        <p className="mt-0.5 font-mono text-xs tabular-nums text-slate-500">
-                          {formatFechaCortaBolivia(
-                            pedido.fecha_despacho ?? pedido.fecha_preventa
+                          {notaPad && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700">
+                              #{formatPedidoCode(pedido.id_pedido)}
+                            </span>
                           )}
+                        </div>
+                        <p className="mt-0.5 font-mono text-xs font-semibold text-slate-600">
+                          {formatFechaCortaBolivia(pedido.fecha_preventa)}
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        {renderEstadoBadge(pedido.estado)}
-                        {renderMenuTresPuntos(
-                          pedido,
-                          abrirHaciaArriba ? 'top' : 'right'
-                        )}
-                      </div>
+                      {renderEstadoPedidoBadge(pedido)}
                     </div>
 
-                    <div className="space-y-1 rounded-xl border border-slate-200/80 bg-slate-50 p-2.5">
-                      <div className="text-sm font-bold text-slate-900">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs">
+                      <div className="font-extrabold text-black">
                         {pedido.clientes.nombre_comercial}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
-                        <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono font-bold text-slate-800">
-                          {pedido.clientes.codigo_cliente_sac}
-                        </span>
-                        <span>• {pedido.clientes.zona.nombre_zona}</span>
+                      <div className="mt-0.5 text-slate-600">
+                        {pedido.clientes.codigo_cliente_sac} •{' '}
+                        {pedido.clientes.zona.nombre_zona}
                       </div>
-                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 border-t border-slate-200/70 pt-1 text-xs text-slate-600">
+                      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 border-t border-slate-200 pt-1.5 text-slate-700">
                         <span>
-                          <strong>Vend:</strong>{' '}
-                          {pedido.vendedor.nombre_completo}
-                          {pedido.registrado_por_nombre
-                            ? ` (Reg: ${pedido.registrado_por_nombre})`
-                            : ''}
-                        </span>
-                        <span>
-                          <strong>Desp:</strong>{' '}
-                          {pedido.despachador
-                            ? pedido.despachador.nombre_completo
-                            : 'Pendiente'}
+                          <strong>Vend:</strong> {pedido.vendedor.nombre_completo}
                         </span>
                         {pedido.repartidor && (
                           <span>
@@ -1843,118 +1633,26 @@ export function AuditorVentasAdminClient({
                           </span>
                         )}
                       </div>
-                      {pedido.observacion_entrega && (
-                        <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-2 py-1 text-[11px] text-amber-950">
-                          <strong>Obs. entrega:</strong>{' '}
-                          {pedido.observacion_entrega}
-                        </div>
-                      )}
-                      <div className="space-y-1 border-t border-slate-200/70 pt-1.5">
-                        {pedido.detalle_pedidos.map((det) => {
-                          const esCort = Boolean(
-                            det.es_cortesia || pedido.es_pedido_cortesia_pura
-                          );
-                          const kilosDet =
-                            pedido.estado === 'PENDIENTE'
-                              ? det.kilos_estimados
-                              : Number(
-                                  det.kilos_reales ?? det.kilos_estimados ?? 0
-                                );
-                          const esUnidad =
-                            String(
-                              det.producto.unidad_medida ?? 'KILO'
-                            ).toUpperCase() === 'UNIDAD';
-                          const pesoUnidad =
-                            (det.producto.peso_unidad_kilos ?? 0) > 0
-                              ? det.producto.peso_unidad_kilos!
-                              : 0.5;
-                          return (
-                            <div
-                              key={det.id_detalle}
-                              className="flex items-center justify-between gap-2 text-[11px]"
-                            >
-                              <span className="truncate text-slate-700">
-                                <span className="font-mono font-bold text-slate-500">
-                                  {det.producto.codigo_sku}
-                                </span>{' '}
-                                {det.producto.nombre_producto}
-                                {esCort ? ' [CORTESÍA]' : ''}
-                              </span>
-                              <span className="shrink-0 font-mono font-bold tabular-nums text-slate-900">
-                                {kilosDet.toFixed(3)}kg
-                                {esUnidad
-                                  ? ` (${(kilosDet / pesoUnidad).toFixed(0)}u)`
-                                  : ''}{' '}
-                                · {esCort ? '0.00 Bs' : formatBs(det.subtotal_bs)}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
                     </div>
 
-                    <div className="flex items-end justify-between gap-2 pt-0.5">
-                      <div className="space-y-0.5 font-mono text-xs tabular-nums">
-                        <div className="text-slate-500">
-                          Est: {formatKg(resumen.kgEstimados)}
-                        </div>
-                        <div className="text-sm font-extrabold text-slate-900">
-                          Real:{' '}
-                          {esPendiente
-                            ? '—'
-                            : formatKg(resumen.kgRealesTotales)}
-                        </div>
-                        {resumen.kgCortesia > 0 && (
-                          <span className="inline-flex items-center gap-1 rounded border border-[#FFCD00] bg-[#FFCD00]/30 px-1.5 py-0.5 text-[11px] font-bold text-slate-900">
-                            +{resumen.kgCortesia.toFixed(3)} kg cort.
-                          </span>
-                        )}
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {renderBadgeEstadoCobro(pedido.estado_cobro, 'sm')}
+                        {renderBadgeModalidad(pedido, 'sm')}
                       </div>
-
                       <div className="text-right font-mono tabular-nums">
-                        <div className="text-[11px] font-bold uppercase text-slate-500">
-                          Total
+                        <div className="text-xs font-bold text-slate-600">
+                          {formatKg(res.kgEfectivos)}
                         </div>
                         <div
-                          className={`text-base font-extrabold ${
+                          className={`text-sm font-black ${
                             esAnulado
-                              ? 'text-slate-400 line-through decoration-[#C8102E] decoration-2'
-                              : 'text-slate-900'
+                              ? 'text-slate-400 line-through'
+                              : 'text-[#A30D11]'
                           }`}
                         >
-                          {formatBs(resumen.totalBs)}
+                          {formatBs(res.totalBs)}
                         </div>
-                        {!esAnulado &&
-                          pedido.monto_cobrado_bs !== null &&
-                          pedido.monto_cobrado_bs !== undefined && (() => {
-                            const diferenciaCobro = Number(
-                              (pedido.monto_cobrado_bs - resumen.totalBs).toFixed(2)
-                            );
-                            const hayDiferencia = Math.abs(diferenciaCobro) >= 0.01;
-                            return (
-                              <div className="mt-0.5 space-y-0.5">
-                                <div
-                                  className={`text-xs font-bold ${
-                                    hayDiferencia
-                                      ? 'text-amber-800'
-                                      : 'text-emerald-700'
-                                  }`}
-                                >
-                                  Cobrado: {formatBs(pedido.monto_cobrado_bs)}
-                                </div>
-                                {hayDiferencia && (
-                                  <span className="inline-flex items-center rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-950">
-                                    Dif: {diferenciaCobro > 0 ? '+' : ''}
-                                    {formatBs(diferenciaCobro)}
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })()}
-                        <span className="mt-0.5 inline-flex items-center gap-0.5 font-sans text-[11px] font-semibold text-[#C8102E]">
-                          Tocar para auditar{' '}
-                          <ArrowUpRight className="h-3 w-3" />
-                        </span>
                       </div>
                     </div>
                   </article>
@@ -1964,22 +1662,19 @@ export function AuditorVentasAdminClient({
           </>
         )}
 
-        {/* ==================================================================
-            PIE DE PAGINACIÓN REAL (10 / 20 / 50 POR PÁGINA)
-        ================================================================== */}
+        {/* Paginación */}
         <footer className="flex flex-col justify-between gap-3 border-t-2 border-slate-200 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center">
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 sm:text-sm">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 sm:text-sm">
             <span className="font-mono tabular-nums">
               Mostrando{' '}
-              <strong className="text-slate-900">
+              <strong className="text-black">
                 {totalRegistros === 0 ? 0 : indiceInicio + 1}–{indiceFin}
               </strong>{' '}
-              de <strong className="text-slate-900">{totalRegistros}</strong>{' '}
-              órdenes
+              de <strong className="text-black">{totalRegistros}</strong> órdenes
             </span>
 
-            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
-              {([10, 20, 50] as const).map((size) => (
+            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white p-1">
+              {([15, 30, 50] as const).map((size) => (
                 <button
                   key={size}
                   type="button"
@@ -1989,8 +1684,8 @@ export function AuditorVentasAdminClient({
                   }}
                   className={`min-h-[34px] rounded-lg px-2.5 font-mono text-xs font-bold transition-colors ${
                     itemsPorPagina === size
-                      ? 'bg-[#FFCD00] font-black text-slate-900'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      ? 'bg-[#A30D11] font-black text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
                   {size}
@@ -2007,13 +1702,13 @@ export function AuditorVentasAdminClient({
               type="button"
               disabled={paginaSegura <= 1}
               onClick={() => setPaginaActual((p) => Math.max(1, p - 1))}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-40"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border-2 border-slate-300 bg-white px-3.5 text-xs font-bold text-black transition-colors hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-40"
             >
               <ChevronLeft className="h-4 w-4" />
               <span>Anterior</span>
             </button>
 
-            <span className="rounded-xl bg-slate-900 px-3 py-2 font-mono text-xs font-bold tabular-nums text-white">
+            <span className="rounded-xl bg-black px-3 py-2 font-mono text-xs font-bold tabular-nums text-white">
               {paginaSegura} / {totalPaginas}
             </span>
 
@@ -2023,7 +1718,7 @@ export function AuditorVentasAdminClient({
               onClick={() =>
                 setPaginaActual((p) => Math.min(totalPaginas, p + 1))
               }
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-40"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border-2 border-slate-300 bg-white px-3.5 text-xs font-bold text-black transition-colors hover:bg-slate-100 disabled:pointer-events-none disabled:opacity-40"
             >
               <span>Siguiente</span>
               <ChevronRight className="h-4 w-4" />
@@ -2033,49 +1728,46 @@ export function AuditorVentasAdminClient({
       </section>
 
       {/* ====================================================================
-          MODAL 1: AUDITORÍA COMPLETA DE PEDIDO
+          DRAWER LATERAL: DETALLE COMPLETO DE PEDIDO, IMPRESIÓN Y ANULACIÓN
       ==================================================================== */}
       {pedidoAuditar && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="modal-auditoria-titulo"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          aria-labelledby="drawer-auditoria-titulo"
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
           onClick={() => setPedidoAuditar(null)}
         >
-          <div
-            className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border-2 border-slate-300 bg-white shadow-2xl sm:max-w-3xl sm:rounded-2xl"
+          <aside
+            className="flex h-full w-full max-w-2xl flex-col overflow-hidden border-l-2 border-black bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex h-2 w-full shrink-0">
-              <div className="w-2/3 bg-[#C8102E]" />
-              <div className="w-1/3 bg-[#FFCD00]" />
+              <div className="w-2/3 bg-[#A30D11]" />
+              <div className="w-1/3 bg-black" />
             </div>
 
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#FFCD00]">
-                    REGISTRO DE AUDITORÍA
-                  </span>
-                  {renderEstadoBadge(pedidoAuditar.estado)}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {renderEstadoPedidoBadge(pedidoAuditar)}
                   {renderBadgeModalidad(pedidoAuditar, 'md')}
                   {renderBadgeEstadoCobro(pedidoAuditar.estado_cobro, 'md')}
                   {pedidoAuditar.nro_documento_sac !== null &&
                     pedidoAuditar.nro_documento_sac !== undefined && (
-                      <span className="rounded-lg border border-slate-300 bg-white px-2.5 py-0.5 font-mono text-xs font-bold text-slate-800">
-                        Doc. SAC N° {pedidoAuditar.nro_documento_sac}
+                      <span className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 font-mono text-xs font-bold text-black">
+                        SAC N° {pedidoAuditar.nro_documento_sac}
                       </span>
                     )}
                 </div>
                 <h2
-                  id="modal-auditoria-titulo"
-                  className="mt-1.5 font-mono text-lg font-extrabold tabular-nums text-slate-900 sm:text-xl"
+                  id="drawer-auditoria-titulo"
+                  className="mt-2 font-mono text-lg font-black tabular-nums text-black sm:text-xl"
                 >
                   {formatNota(pedidoAuditar.nro_nota_venta)
-                    ? `Nota de Entrega N° ${formatNota(pedidoAuditar.nro_nota_venta)}`
+                    ? `Nota N° ${formatNota(pedidoAuditar.nro_nota_venta)}`
                     : 'Pedido sin Nota Asignada'}{' '}
-                  <span className="text-base text-slate-500">
+                  <span className="text-sm font-bold text-slate-500">
                     (#{formatPedidoCode(pedidoAuditar.id_pedido)})
                   </span>
                 </h2>
@@ -2084,87 +1776,62 @@ export function AuditorVentasAdminClient({
               <button
                 type="button"
                 onClick={() => setPedidoAuditar(null)}
-                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border-2 border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                aria-label="Cerrar modal de auditoría"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border-2 border-slate-300 bg-white text-black hover:bg-slate-100"
+                aria-label="Cerrar panel de detalle"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="space-y-4 overflow-y-auto p-5">
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
               {pedidoAuditar.estado === 'ANULADO' &&
                 pedidoAuditar.anulacion && (
-                  <div className="space-y-2 rounded-xl border-2 border-[#C8102E] bg-red-50 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-sm font-extrabold text-[#C8102E]">
-                        <ShieldAlert
-                          className="h-5 w-5 shrink-0"
-                          strokeWidth={2.2}
-                        />
-                        <span>
-                          NOTA ANULADA POR REBOTE — REINGRESO KARDEX EJECUTADO
-                        </span>
-                      </div>
-                      <span className="rounded bg-[#C8102E] px-2 py-0.5 font-mono text-xs font-bold text-white">
-                        ANU-
-                        {String(pedidoAuditar.anulacion.id_anulacion).padStart(
-                          3,
-                          '0'
-                        )}
+                  <div className="space-y-2 rounded-xl border-2 border-[#A30D11] bg-red-50 p-4">
+                    <div className="flex items-center justify-between gap-2 text-sm font-extrabold text-[#A30D11]">
+                      <span className="flex items-center gap-2">
+                        <ShieldAlert className="h-5 w-5 shrink-0" />
+                        NOTA ANULADA POR REBOTE
+                      </span>
+                      <span className="rounded bg-[#A30D11] px-2 py-0.5 font-mono text-xs font-bold text-white">
+                        +
+                        {formatKg(
+                          pedidoAuditar.anulacion.kilos_reingresados_total
+                        )}{' '}
+                        Kardex
                       </span>
                     </div>
-
-                    <p className="rounded-lg border border-red-200 bg-white/80 p-3 text-sm text-red-950">
-                      <strong>Motivo registrado:</strong>{' '}
+                    <p className="rounded-lg border border-red-200 bg-white p-2.5 text-xs text-black">
+                      <strong>Motivo:</strong>{' '}
                       {pedidoAuditar.anulacion.motivo_rebote}
                     </p>
-
-                    <div className="grid grid-cols-1 gap-2 pt-1 text-xs sm:grid-cols-3">
-                      <div className="rounded-lg border border-red-200 bg-white/80 px-3 py-2">
-                        <span className="block text-slate-500">
-                          Stock Reingresado:
-                        </span>
-                        <strong className="font-mono text-sm tabular-nums text-emerald-700">
-                          +
-                          {formatKg(
-                            pedidoAuditar.anulacion.kilos_reingresados_total
-                          )}
-                        </strong>
-                      </div>
-                      <div className="rounded-lg border border-red-200 bg-white/80 px-3 py-2">
-                        <span className="block text-slate-500">
-                          Fecha Anulación:
-                        </span>
-                        <strong className="font-mono tabular-nums text-slate-900">
-                          {formatFechaCortaBolivia(
-                            pedidoAuditar.anulacion.fecha_anulacion
-                          )}
-                        </strong>
-                      </div>
-                      <div className="rounded-lg border border-red-200 bg-white/80 px-3 py-2">
-                        <span className="block text-slate-500">
-                          Autorizado por:
-                        </span>
-                        <strong className="text-slate-900">
+                    <div className="flex flex-wrap justify-between gap-2 text-[11px] font-semibold text-slate-700">
+                      <span>
+                        Autorizó:{' '}
+                        <strong>
                           {pedidoAuditar.anulacion.administrador
                             ?.nombre_completo ?? 'Gerencia'}
                         </strong>
-                      </div>
+                      </span>
+                      <span className="font-mono">
+                        {formatFechaCortaBolivia(
+                          pedidoAuditar.anulacion.fecha_anulacion
+                        )}
+                      </span>
                     </div>
                   </div>
                 )}
 
               <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-2">
                 <div className="space-y-1">
-                  <span className="font-mono text-[10px] font-bold uppercase text-slate-400">
+                  <span className="font-mono text-[10px] font-bold uppercase text-slate-500">
                     Cliente y Zona
                   </span>
-                  <div className="text-sm font-bold text-slate-900">
-                    {pedidoAuditar.clientes.nombre_comercial}
+                  <div className="flex items-start gap-1.5 text-sm font-black text-black">
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#A30D11]" />
+                    <span>{pedidoAuditar.clientes.nombre_comercial}</span>
                   </div>
-                  <div className="text-slate-600">
-                    Código SAC:{' '}
-                    <strong className="font-mono text-slate-900">
+                  <div className="pl-5 text-slate-700">
+                    <strong className="font-mono">
                       {pedidoAuditar.clientes.codigo_cliente_sac}
                     </strong>{' '}
                     • {pedidoAuditar.clientes.zona.nombre_zona}
@@ -2172,132 +1839,102 @@ export function AuditorVentasAdminClient({
                 </div>
 
                 <div className="space-y-1">
-                  <span className="font-mono text-[10px] font-bold uppercase text-slate-400">
-                    Trazabilidad Operativa
+                  <span className="font-mono text-[10px] font-bold uppercase text-slate-500">
+                    Trazabilidad
                   </span>
-                  <div className="text-slate-700">
-                    <strong>Preventa:</strong>{' '}
-                    {pedidoAuditar.vendedor.nombre_completo} (
-                    <span className="font-mono tabular-nums">
-                      {formatFechaCortaBolivia(pedidoAuditar.fecha_preventa)}
-                    </span>
-                    )
-                  </div>
-                  {pedidoAuditar.registrado_por_nombre && (
-                    <div className="text-slate-700">
-                      <strong>Registrado por (Cuenta compartida):</strong>{' '}
-                      <span className="font-semibold text-slate-900">
-                        {pedidoAuditar.registrado_por_nombre}
+                  <div className="flex items-center gap-1.5 text-slate-800">
+                    <User className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    <span>
+                      <strong>Preventa:</strong>{' '}
+                      {pedidoAuditar.vendedor.nombre_completo} (
+                      <span className="font-mono">
+                        {formatFechaCortaBolivia(pedidoAuditar.fecha_preventa)}
                       </span>
-                    </div>
-                  )}
-                  <div className="text-slate-700">
+                      )
+                    </span>
+                  </div>
+                  <div className="text-slate-800">
                     <strong>Despacho:</strong>{' '}
                     {pedidoAuditar.despachador
                       ? `${pedidoAuditar.despachador.nombre_completo} (${formatFechaCortaBolivia(pedidoAuditar.fecha_despacho)})`
-                      : 'Pendiente de pesaje en planta'}
+                      : 'Pendiente de pesaje'}
                   </div>
-                  <div className="text-slate-700">
-                    <strong>Reparto / Cobro:</strong>{' '}
+                  <div className="text-slate-800">
+                    <strong>Reparto:</strong>{' '}
                     {pedidoAuditar.repartidor
                       ? `${pedidoAuditar.repartidor.nombre_completo}${pedidoAuditar.fecha_entrega ? ` (${formatFechaCortaBolivia(pedidoAuditar.fecha_entrega)})` : ''}`
-                      : 'Sin entrega registrada aún'}
+                      : 'Sin entrega registrada'}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 border-t border-slate-200 pt-2.5 sm:col-span-2 sm:grid-cols-3">
-                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-400">
-                      Total Nota Despacho
+                <div className="grid grid-cols-3 gap-2 border-t border-slate-200 pt-2.5 sm:col-span-2">
+                  <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-500">
+                      Total Nota
                     </span>
-                    <strong className="font-mono text-sm font-extrabold tabular-nums text-slate-900">
+                    <strong className="font-mono text-sm font-black tabular-nums text-black">
                       {formatBs(calcularResumenPedido(pedidoAuditar).totalBs)}
                     </strong>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-400">
-                      Monto Cobrado Real
+                  <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-500">
+                      Cobrado
                     </span>
-                    <strong className="font-mono text-sm font-extrabold tabular-nums text-slate-900">
+                    <strong className="font-mono text-sm font-black tabular-nums text-emerald-800">
                       {pedidoAuditar.monto_cobrado_bs !== null &&
                       pedidoAuditar.monto_cobrado_bs !== undefined
                         ? formatBs(pedidoAuditar.monto_cobrado_bs)
-                        : 'Pendiente de rendición'}
+                        : 'Pendiente'}
                     </strong>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-400">
-                      Diferencia / Ajuste
+                  <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-500">
+                      Kilos Totales
                     </span>
-                    {(() => {
-                      const totalNota =
-                        calcularResumenPedido(pedidoAuditar).totalBs;
-                      if (
-                        pedidoAuditar.monto_cobrado_bs === null ||
-                        pedidoAuditar.monto_cobrado_bs === undefined
-                      ) {
-                        return (
-                          <span className="font-mono text-xs text-slate-500">
-                            —
-                          </span>
-                        );
-                      }
-                      const diff = Number(
-                        (pedidoAuditar.monto_cobrado_bs - totalNota).toFixed(2)
-                      );
-                      if (Math.abs(diff) < 0.01) {
-                        return (
-                          <strong className="font-mono text-sm font-bold text-emerald-700">
-                            Exacto (Bs. 0.00)
-                          </strong>
-                        );
-                      }
-                      return (
-                        <strong className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-2 py-0.5 font-mono text-xs font-extrabold text-amber-950">
-                          {diff > 0 ? '+' : ''}
-                          {formatBs(diff)}
-                        </strong>
-                      );
-                    })()}
+                    <strong className="font-mono text-sm font-black tabular-nums text-black">
+                      {formatKg(calcularResumenPedido(pedidoAuditar).kgEfectivos)}
+                    </strong>
                   </div>
                 </div>
 
                 {(pedidoAuditar.observacion_preventa ||
                   pedidoAuditar.observaciones) && (
-                  <div className="border-t border-slate-200 pt-2 text-slate-700 sm:col-span-2">
-                    <strong>Observaciones de Preventa:</strong>{' '}
-                    {pedidoAuditar.observacion_preventa ??
-                      pedidoAuditar.observaciones}
+                  <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-black sm:col-span-2">
+                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#A30D11]" />
+                    <div>
+                      <strong>Obs. Preventa / Despacho:</strong>{' '}
+                      {pedidoAuditar.observacion_preventa ??
+                        pedidoAuditar.observaciones}
+                    </div>
                   </div>
                 )}
 
                 {pedidoAuditar.observacion_entrega && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-950 sm:col-span-2">
-                    <strong className="inline-flex items-center gap-1.5">
-                      <Truck className="h-3.5 w-3.5 text-amber-800" />
-                      Observaciones de Entrega (Repartidor):
-                    </strong>{' '}
-                    {pedidoAuditar.observacion_entrega}
+                  <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-amber-950 sm:col-span-2">
+                    <Truck className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
+                    <div>
+                      <strong>Obs. Entrega (Repartidor):</strong>{' '}
+                      {pedidoAuditar.observacion_entrega}
+                    </div>
                   </div>
                 )}
               </div>
 
-              <div className="overflow-hidden rounded-xl border border-slate-200">
-                <div className="flex items-center justify-between bg-slate-900 px-3.5 py-2 font-mono text-xs uppercase tracking-wider text-white">
-                  <span>Detalle de Ítems y Pesaje Verificado</span>
-                  <span>{pedidoAuditar.detalle_pedidos.length} líneas</span>
+              {/* Desglose línea por línea */}
+              <div className="overflow-hidden rounded-xl border border-slate-300">
+                <div className="flex items-center justify-between bg-black px-3.5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-white">
+                  <span>Desglose Línea por Línea</span>
+                  <span>{pedidoAuditar.detalle_pedidos.length} ítem(s)</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-left text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 bg-slate-100 font-mono uppercase text-slate-600">
-                        <th className="px-3 py-2.5">Producto / SKU</th>
-                        <th className="px-3 py-2.5 text-right">Est. (Kg)</th>
-                        <th className="px-3 py-2.5 text-right">Real (Kg)</th>
-                        <th className="px-3 py-2.5 text-right">Precio Cong.</th>
-                        <th className="px-3 py-2.5 text-right">
-                          Subtotal (Bs.)
-                        </th>
+                      <tr className="border-b border-slate-200 bg-slate-100 font-mono uppercase text-black">
+                        <th className="px-3 py-2.5">Producto</th>
+                        <th className="px-3 py-2.5 text-right">Est. (kg)</th>
+                        <th className="px-3 py-2.5 text-right">Real (kg)</th>
+                        <th className="px-3 py-2.5 text-right">P. Unit</th>
+                        <th className="px-3 py-2.5 text-right">Subtotal</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
@@ -2309,67 +1946,40 @@ export function AuditorVentasAdminClient({
                         const kilosReales = Number(
                           det.kilos_reales ?? det.kilos_estimados ?? 0
                         );
-                        const esUnidad =
-                          String(
-                            det.producto.unidad_medida ?? 'KILO'
-                          ).toUpperCase() === 'UNIDAD';
-                        const pesoUnidad =
-                          (det.producto.peso_unidad_kilos ?? 0) > 0
-                            ? det.producto.peso_unidad_kilos!
-                            : 0.5;
                         return (
                           <tr
                             key={det.id_detalle}
-                            className={esCort ? 'bg-amber-50/60' : 'bg-white'}
+                            className={esCort ? 'bg-amber-50/70' : 'bg-white'}
                           >
                             <td className="px-3 py-2.5">
-                              <div className="flex flex-wrap items-center gap-1.5 font-bold text-slate-900">
+                              <div className="flex flex-wrap items-center gap-1.5 font-bold text-black">
                                 <span>{det.producto.nombre_producto}</span>
                                 {esCort && (
-                                  <span className="inline-flex items-center gap-1 rounded bg-[#FFCD00] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-950">
-                                    <Gift className="h-3 w-3 text-[#C8102E]" />
+                                  <span className="inline-flex items-center gap-1 rounded bg-[#FFCD00] px-1.5 py-0.5 font-mono text-[10px] font-black text-black">
+                                    <Gift className="h-3 w-3 text-[#A30D11]" />
                                     CORTESÍA
                                   </span>
                                 )}
                               </div>
-                              <div className="font-mono text-[11px] text-slate-500">
+                              <div className="font-mono text-[11px] text-slate-600">
                                 {det.producto.codigo_sku} •{' '}
                                 {det.producto.formato}
-                                {esUnidad
-                                  ? ` • PAQ. ${Math.round(pesoUnidad * 1000)}g`
-                                  : ''}
                               </div>
                             </td>
-                            <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-600">
-                              {Number(det.kilos_estimados).toFixed(3)}
-                              {esUnidad && (
-                                <span className="block text-[10px] text-purple-800">
-                                  {(Number(det.kilos_estimados) / pesoUnidad).toFixed(1)}{' '}
-                                  unid.
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-900">
-                              {pedidoAuditar.estado === 'PENDIENTE' ? (
-                                '—'
-                              ) : (
-                                <>
-                                  {kilosReales.toFixed(3)}
-                                  {esUnidad && (
-                                    <span className="block text-[10px] text-purple-800">
-                                      {(kilosReales / pesoUnidad).toFixed(1)}{' '}
-                                      unid.
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                            </td>
                             <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700">
+                              {Number(det.kilos_estimados).toFixed(3)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-black">
+                              {pedidoAuditar.estado === 'PENDIENTE'
+                                ? '—'
+                                : kilosReales.toFixed(3)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-800">
                               {esCort
                                 ? 'Bs. 0.00'
                                 : formatBs(det.precio_unitario_congelado)}
                             </td>
-                            <td className="px-3 py-2.5 text-right font-mono font-extrabold tabular-nums text-slate-900">
+                            <td className="px-3 py-2.5 text-right font-mono font-black tabular-nums text-black">
                               {esCort ? 'Bs. 0.00' : formatBs(det.subtotal_bs)}
                             </td>
                           </tr>
@@ -2381,33 +1991,27 @@ export function AuditorVentasAdminClient({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
-              <div className="font-mono text-sm tabular-nums">
-                <span className="mr-2 text-slate-500">Total Nota:</span>
-                <strong
-                  className={`text-base font-extrabold ${
-                    pedidoAuditar.estado === 'ANULADO'
-                      ? 'text-slate-400 line-through'
-                      : 'text-[#C8102E]'
-                  }`}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    router.push(`/despacho/imprimir/${pedidoAuditar.id_pedido}`)
+                  }
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-black bg-white px-3.5 text-xs font-extrabold text-black transition hover:bg-slate-100"
                 >
-                  {formatBs(calcularResumenPedido(pedidoAuditar).totalBs)}
-                </strong>
-              </div>
+                  <Printer className="h-4 w-4 text-[#A30D11]" />
+                  <span>Ver / Imprimir Nota Térmica</span>
+                </button>
 
-              <div className="ml-auto flex flex-wrap items-center gap-2">
                 {pedidoAuditar.estado !== 'ANULADO' && (
                   <button
                     type="button"
-                    onClick={() => {
-                      const target = pedidoAuditar;
-                      setPedidoAuditar(null);
-                      abrirModalEdicion(target);
-                    }}
-                    className="inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100"
+                    onClick={() => abrirModalEdicion(pedidoAuditar)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-slate-300 bg-white px-3.5 text-xs font-bold text-black transition hover:bg-slate-100"
                   >
-                    <Edit3 className="h-4 w-4 text-amber-600" />
-                    <span>Editar Orden</span>
+                    <Edit3 className="h-4 w-4 text-amber-700" />
+                    <span>Editar Pesos</span>
                   </button>
                 )}
 
@@ -2415,28 +2019,24 @@ export function AuditorVentasAdminClient({
                   perfilAdmin.puede_anular_despachos && (
                     <button
                       type="button"
-                      onClick={() => {
-                        const target = pedidoAuditar;
-                        setPedidoAuditar(null);
-                        abrirModalAnulacion(target);
-                      }}
-                      className="inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border-2 border-red-300 bg-red-50 px-4 text-xs font-extrabold text-[#C8102E] transition-colors hover:bg-[#C8102E] hover:text-white"
+                      onClick={() => abrirModalAnulacion(pedidoAuditar)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-[#A30D11] bg-red-50 px-3.5 text-xs font-extrabold text-[#A30D11] transition hover:bg-[#A30D11] hover:text-white"
                     >
                       <RotateCcw className="h-4 w-4" />
-                      <span>Anular Rebote</span>
+                      <span>Anular Pedido</span>
                     </button>
                   )}
-
-                <button
-                  type="button"
-                  onClick={() => setPedidoAuditar(null)}
-                  className="min-h-[48px] rounded-xl bg-slate-900 px-5 text-xs font-bold text-white transition-colors hover:bg-slate-800"
-                >
-                  Cerrar
-                </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setPedidoAuditar(null)}
+                className="min-h-[44px] rounded-xl bg-black px-5 text-xs font-extrabold text-white transition hover:bg-slate-800"
+              >
+                Cerrar
+              </button>
             </div>
-          </div>
+          </aside>
         </div>
       )}
 
@@ -2448,7 +2048,7 @@ export function AuditorVentasAdminClient({
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-edicion-titulo"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => !guardandoEdicion && setPedidoEditar(null)}
         >
           <div
@@ -2456,18 +2056,18 @@ export function AuditorVentasAdminClient({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex h-2 w-full shrink-0">
-              <div className="w-2/3 bg-slate-900" />
+              <div className="w-2/3 bg-black" />
               <div className="w-1/3 bg-[#FFCD00]" />
             </div>
 
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">
               <div>
-                <span className="rounded bg-[#FFCD00] px-2 py-0.5 font-mono text-[11px] font-extrabold uppercase tracking-wider text-slate-950">
+                <span className="rounded bg-[#FFCD00] px-2 py-0.5 font-mono text-[11px] font-extrabold uppercase tracking-wider text-black">
                   AJUSTE ADMINISTRATIVO
                 </span>
                 <h2
                   id="modal-edicion-titulo"
-                  className="mt-1 font-mono text-lg font-extrabold tabular-nums text-slate-900"
+                  className="mt-1 font-mono text-lg font-extrabold tabular-nums text-black"
                 >
                   Editar Orden #{formatPedidoCode(pedidoEditar.id_pedido)}{' '}
                   {formatNota(pedidoEditar.nro_nota_venta)
@@ -2522,10 +2122,10 @@ export function AuditorVentasAdminClient({
                         className="flex flex-col justify-between gap-3 rounded-xl border-2 border-slate-200 bg-white p-3 sm:flex-row sm:items-center"
                       >
                         <div>
-                          <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                          <div className="flex items-center gap-1.5 text-sm font-bold text-black">
                             <span>{det.producto.nombre_producto}</span>
                             {det.es_cortesia && (
-                              <span className="rounded bg-[#FFCD00] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-950">
+                              <span className="rounded bg-[#FFCD00] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-black">
                                 CORTESÍA
                               </span>
                             )}
@@ -2558,7 +2158,7 @@ export function AuditorVentasAdminClient({
                                   )
                                 );
                               }}
-                              className="min-h-[44px] w-full rounded-lg border-2 border-slate-200 bg-slate-50 px-2.5 font-mono text-sm font-bold tabular-nums text-slate-900 focus:border-[#C8102E] focus:bg-white focus:outline-none"
+                              className="min-h-[44px] w-full rounded-lg border-2 border-slate-200 bg-slate-50 px-2.5 font-mono text-sm font-bold tabular-nums text-black focus:border-[#A30D11] focus:bg-white focus:outline-none"
                             />
                           </div>
 
@@ -2587,7 +2187,7 @@ export function AuditorVentasAdminClient({
                                   )
                                 );
                               }}
-                              className="min-h-[44px] w-full rounded-lg border-2 border-slate-200 bg-slate-50 px-2.5 font-mono text-sm font-bold tabular-nums text-slate-900 focus:border-[#C8102E] focus:bg-white focus:outline-none disabled:opacity-45"
+                              className="min-h-[44px] w-full rounded-lg border-2 border-slate-200 bg-slate-50 px-2.5 font-mono text-sm font-bold tabular-nums text-black focus:border-[#A30D11] focus:bg-white focus:outline-none disabled:opacity-45"
                             />
                           </div>
                         </div>
@@ -2609,7 +2209,7 @@ export function AuditorVentasAdminClient({
                   value={observacionesEdit}
                   onChange={(e) => setObservacionesEdit(e.target.value)}
                   placeholder="Notas operativas de la orden..."
-                  className="min-h-[84px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 p-3 text-base text-slate-900 focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
+                  className="min-h-[84px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 p-3 text-base text-black focus:border-[#A30D11] focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -2619,7 +2219,7 @@ export function AuditorVentasAdminClient({
                 type="button"
                 onClick={() => setPedidoEditar(null)}
                 disabled={guardandoEdicion}
-                className="min-h-[48px] rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                className="min-h-[48px] rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-bold text-black hover:bg-slate-100"
               >
                 Cancelar
               </button>
@@ -2627,7 +2227,7 @@ export function AuditorVentasAdminClient({
                 type="button"
                 disabled={guardandoEdicion}
                 onClick={guardarEdicionPedido}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-b-4 border-[#FFCD00] bg-slate-900 px-5 text-xs font-extrabold text-white transition-all hover:bg-slate-800 active:translate-y-[2px] disabled:opacity-50 sm:text-sm"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-b-4 border-[#FFCD00] bg-black px-5 text-xs font-extrabold text-white transition-all hover:bg-slate-800 active:translate-y-[2px] disabled:opacity-50 sm:text-sm"
               >
                 <Check className="h-4 w-4 text-[#FFCD00]" strokeWidth={2.5} />
                 <span>
@@ -2647,32 +2247,32 @@ export function AuditorVentasAdminClient({
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-rebote-titulo"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => !procesandoAnulacion && setPedidoAnular(null)}
         >
           <div
             className="flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-2xl border-2 border-slate-300 bg-white shadow-2xl sm:max-w-xl sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-2 w-full shrink-0 bg-[#C8102E]" />
+            <div className="h-2 w-full shrink-0 bg-[#A30D11]" />
 
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-red-50/60 px-5 py-4">
               <div className="flex items-start gap-3">
-                <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C8102E] text-white">
+                <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#A30D11] text-white">
                   <AlertTriangle className="h-5 w-5" strokeWidth={2.2} />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#C8102E]">
+                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#A30D11]">
                       CU-A02 • SOFT DELETE + KARDEX
                     </span>
-                    <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#FFCD00]">
+                    <span className="rounded bg-black px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#FFCD00]">
                       Paso {pasoAnulacion} de 2
                     </span>
                   </div>
                   <h2
                     id="modal-rebote-titulo"
-                    className="mt-0.5 text-lg font-extrabold text-slate-900"
+                    className="mt-0.5 text-lg font-extrabold text-black"
                   >
                     {pasoAnulacion === 1
                       ? 'Registrar Motivo de Rebote'
@@ -2703,7 +2303,7 @@ export function AuditorVentasAdminClient({
                         formatPedidoCode(pedidoAnular.id_pedido)}
                     </strong>{' '}
                     ({pedidoAnular.clientes.nombre_comercial}). Se reingresarán{' '}
-                    <strong className="font-mono tabular-nums text-[#C8102E]">
+                    <strong className="font-mono tabular-nums text-[#A30D11]">
                       {formatKg(
                         calcularResumenPedido(pedidoAnular).kgRealesTotales
                       )}
@@ -2727,11 +2327,11 @@ export function AuditorVentasAdminClient({
                             className="flex items-center justify-between gap-2 bg-white px-3.5 py-2.5"
                           >
                             <div>
-                              <span className="font-bold text-slate-900">
+                              <span className="font-bold text-black">
                                 {det.producto.nombre_producto}
                               </span>
                               {det.es_cortesia && (
-                                <span className="ml-2 rounded bg-[#FFCD00]/40 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-900">
+                                <span className="ml-2 rounded bg-[#FFCD00]/40 px-1.5 py-0.5 font-mono text-[10px] font-bold text-black">
                                   Cortesía
                                 </span>
                               )}
@@ -2755,7 +2355,7 @@ export function AuditorVentasAdminClient({
                         className="text-xs font-extrabold uppercase tracking-wide text-slate-800"
                       >
                         Motivo del Rebote / Devolución{' '}
-                        <span className="text-[#C8102E]">*</span>
+                        <span className="text-[#A30D11]">*</span>
                       </label>
                       <span
                         className={`font-mono text-[11px] font-bold tabular-nums ${
@@ -2786,7 +2386,7 @@ export function AuditorVentasAdminClient({
                       value={motivoRebote}
                       onChange={(e) => setMotivoRebote(e.target.value)}
                       placeholder="Describa el motivo detallado de la devolución en ruta o rechazo del cliente (mínimo 10 caracteres)..."
-                      className="min-h-[96px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 p-3 text-base text-slate-900 shadow-inner transition-all placeholder:text-slate-400 focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
+                      className="min-h-[96px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/60 p-3 text-base text-black shadow-inner transition-all placeholder:text-slate-400 focus:border-[#A30D11] focus:bg-white focus:outline-none"
                     />
                   </div>
                 </div>
@@ -2795,7 +2395,7 @@ export function AuditorVentasAdminClient({
                   <button
                     type="button"
                     onClick={() => setPedidoAnular(null)}
-                    className="min-h-[48px] rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100"
+                    className="min-h-[48px] rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-bold text-black transition-colors hover:bg-slate-100"
                   >
                     Cancelar
                   </button>
@@ -2808,7 +2408,7 @@ export function AuditorVentasAdminClient({
                       setErrorAnulacion(null);
                       setPasoAnulacion(2);
                     }}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-b-4 border-[#FFCD00] bg-slate-900 px-5 text-xs font-extrabold text-white transition-all hover:bg-slate-800 active:translate-y-[2px] disabled:pointer-events-none disabled:opacity-45 sm:text-sm"
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-b-4 border-[#FFCD00] bg-black px-5 text-xs font-extrabold text-white transition-all hover:bg-slate-800 active:translate-y-[2px] disabled:pointer-events-none disabled:opacity-45 sm:text-sm"
                   >
                     <span>Continuar a Verificación</span>
                     <ChevronRight
@@ -2831,8 +2431,8 @@ export function AuditorVentasAdminClient({
                     </div>
                   )}
 
-                  <div className="space-y-3 rounded-2xl border-2 border-[#C8102E] bg-red-50 p-4">
-                    <div className="flex items-center gap-2.5 text-[#C8102E]">
+                  <div className="space-y-3 rounded-2xl border-2 border-[#A30D11] bg-red-50 p-4">
+                    <div className="flex items-center gap-2.5 text-[#A30D11]">
                       <ShieldAlert
                         className="h-6 w-6 shrink-0"
                         strokeWidth={2.4}
@@ -2855,7 +2455,7 @@ export function AuditorVentasAdminClient({
                         <span className="block text-slate-500">
                           Nota / Orden:
                         </span>
-                        <strong className="font-mono text-sm tabular-nums text-slate-900">
+                        <strong className="font-mono text-sm tabular-nums text-black">
                           {formatNota(pedidoAnular.nro_nota_venta)
                             ? `N° ${formatNota(pedidoAnular.nro_nota_venta)}`
                             : `#${formatPedidoCode(pedidoAnular.id_pedido)}`}
@@ -2865,7 +2465,7 @@ export function AuditorVentasAdminClient({
                         <span className="block text-slate-500">
                           Monto Anulado:
                         </span>
-                        <strong className="font-mono text-sm tabular-nums text-[#C8102E]">
+                        <strong className="font-mono text-sm tabular-nums text-[#A30D11]">
                           {formatBs(
                             calcularResumenPedido(pedidoAnular).totalBs
                           )}
@@ -2897,9 +2497,9 @@ export function AuditorVentasAdminClient({
                       type="checkbox"
                       checked={confirmacionSegura}
                       onChange={(e) => setConfirmacionSegura(e.target.checked)}
-                      className="mt-0.5 h-5 w-5 rounded border-slate-400 text-[#C8102E] focus:ring-[#FFCD00]"
+                      className="mt-0.5 h-5 w-5 rounded border-slate-400 text-[#A30D11] focus:ring-[#FFCD00]"
                     />
-                    <span className="text-xs leading-snug font-bold text-slate-900 sm:text-sm">
+                    <span className="text-xs leading-snug font-bold text-black sm:text-sm">
                       Sí, confirmo que la mercadería retornó físicamente y
                       autorizo anular la venta y reingresar el stock al Kardex.
                     </span>
@@ -2911,7 +2511,7 @@ export function AuditorVentasAdminClient({
                     type="button"
                     onClick={() => setPasoAnulacion(1)}
                     disabled={procesandoAnulacion}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100"
+                    className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-bold text-black transition-colors hover:bg-slate-100"
                   >
                     <ArrowLeft className="h-4 w-4" />
                     <span>Volver y revisar motivo</span>
@@ -2921,7 +2521,7 @@ export function AuditorVentasAdminClient({
                     type="button"
                     disabled={!confirmacionSegura || procesandoAnulacion}
                     onClick={confirmarAnulacionRebote}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-b-4 border-red-950 bg-gradient-to-b from-[#C8102E] to-[#9E0B22] px-5 text-xs font-extrabold text-white transition-all active:translate-y-[2px] active:border-b-2 disabled:pointer-events-none disabled:opacity-40 sm:text-sm"
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-b-4 border-black bg-[#A30D11] px-5 text-xs font-extrabold text-white transition-all hover:bg-[#870a0d] active:translate-y-[2px] active:border-b-2 disabled:pointer-events-none disabled:opacity-40 sm:text-sm"
                   >
                     <ShieldCheck className="h-4 w-4" strokeWidth={2.4} />
                     <span>

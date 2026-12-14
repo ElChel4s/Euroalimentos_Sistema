@@ -352,13 +352,13 @@ export function ReportesSacClient({
 
       setNotificacionExport({
         tipo: 'ok',
-        mensaje: `Archivo generado: ${nombreArchivo}.xlsx (${ventasSacFiltradas.length} registros · 34 columnas · Hoja1)`,
+        mensaje: `Archivo generado: ${nombreArchivo}.xls (${ventasSacFiltradas.length} registros · 34 columnas · Hoja1 · BIFF8)`,
       });
     } catch {
       setNotificacionExport({
         tipo: 'error',
         mensaje:
-          'No se pudo generar el archivo .xlsx. Intente nuevamente o reduzca el rango.',
+          'No se pudo generar el archivo .xls. Intente nuevamente o reduzca el rango.',
       });
     } finally {
       setExportando(false);
@@ -412,8 +412,8 @@ export function ReportesSacClient({
             />
             <span>
               {periodicidadSac === 'SEMANAL'
-                ? 'Descargar Excel SAC Semanal (.xlsx)'
-                : 'Descargar Excel SAC Diario (.xlsx)'}
+                ? 'Descargar Excel SAC Semanal (.xls)'
+                : 'Descargar Excel SAC Diario (.xls)'}
             </span>
           </button>
         </div>

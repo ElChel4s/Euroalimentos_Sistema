@@ -75,12 +75,40 @@ export interface OpcionesExportacionExcel {
   formatoNumericoContable: boolean;
 }
 
-function sanitizarNombreArchivo(raw: string, fallback: string): string {
+function sanitizarNombreArchivo(
+  raw: string,
+  fallback: string,
+  ext: 'xls' | 'xlsx' = 'xlsx'
+): string {
   const base = (raw || fallback)
     .trim()
-    .replace(/\.xlsx$/i, '')
+    .replace(/\.(xlsx|xls)$/i, '')
     .replace(/[\\/:*?"<>|]/g, '_');
-  return `${base || fallback}.xlsx`;
+  return `${base || fallback}.${ext}`;
+}
+
+/**
+ * Escribe y descarga un libro en formato binario real Excel 97-2003 (BIFF8 `.xls`)
+ * con MIME `application/vnd.ms-excel`, requerido por el driver de importación SAC.
+ */
+function descargarLibroBiff8Xls(
+  wb: XLSX.WorkBook,
+  nombreArchivo: string,
+  fallback: string
+): void {
+  const biffBuffer = XLSX.write(wb, {
+    bookType: 'biff8',
+    type: 'array',
+  }) as ArrayBuffer;
+  const blob = new Blob([biffBuffer], { type: 'application/vnd.ms-excel' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = sanitizarNombreArchivo(nombreArchivo, fallback, 'xls');
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 function aplicarFormatoCelda(
@@ -166,7 +194,8 @@ function resolverNroDocumentoSac(row: VentaDesglosadaSacExcelRow): number {
 }
 
 /**
- * Genera y descarga el libro Excel (.xlsx) del Diario de Ventas SAC.
+ * Genera y descarga el libro Excel 97-2003 (`.xls` BIFF8) del Diario de Ventas SAC
+ * con nombre de hoja exacto `Hoja1`.
  */
 export function exportarVentasSacExcel(
   filas: VentaDiariaSacExcelRow[],
@@ -323,11 +352,8 @@ export function exportarVentasSacExcel(
   }
 
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Diario_SAC');
-  XLSX.writeFile(
-    wb,
-    sanitizarNombreArchivo(opciones.nombreArchivo, 'EUROALIMENTOS_SAC')
-  );
+  XLSX.utils.book_append_sheet(wb, ws, 'Hoja1');
+  descargarLibroBiff8Xls(wb, opciones.nombreArchivo, 'EUROALIMENTOS_SAC');
 }
 
 /**
@@ -531,9 +557,9 @@ const HEADERS_VENTAS_SAC_34: readonly string[] = [
 ];
 
 /**
- * Genera y descarga el libro Excel (.xlsx) plano de Ventas Desglosadas SAC
- * compatible con importación directa a `VENTAS.xls` (34 columnas exactas, hoja `Hoja1`,
- * encabezados en Fila 1 y registros desde Fila 2 sin títulos ni fila de totales).
+ * Genera y descarga el libro Excel 97-2003 binario real (`bookType: 'biff8'`, `.xls`)
+ * plano de Ventas Desglosadas SAC compatible con importación directa a `VENTAS.xls`
+ * (34 columnas exactas, hoja exacta `Hoja1`, encabezados en Fila 1 y registros desde Fila 2).
  */
 export function exportarVentasSacDesglosadoExcel(
   filas: VentaDesglosadaSacExcelRow[],
@@ -629,10 +655,7 @@ export function exportarVentasSacDesglosadoExcel(
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Hoja1');
-  XLSX.writeFile(
-    wb,
-    sanitizarNombreArchivo(opciones.nombreArchivo, 'EUROALIMENTOS_VENTAS_SAC')
-  );
+  descargarLibroBiff8Xls(wb, opciones.nombreArchivo, 'EUROALIMENTOS_VENTAS_SAC');
 }
 
 /**

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
   Banknote,
   Check,
   CheckCheck,
@@ -39,8 +40,12 @@ import {
 import {
   agregarItemPedidoDespachoAction,
   confirmarDespachoAction,
-  eliminarItemAgregadoDespachoAction,
+  eliminarItemPedidoDespachoAction,
 } from '@/actions/despacho.actions';
+import {
+  ModalAnularPedidoPendiente,
+  type PedidoParaAnularPendiente,
+} from '@/components/despacho/ModalAnularPedidoPendiente';
 import { PlantCardHeaderStrip } from '@/components/forms/PreventaBrandDecor';
 import {
   resolverNombreVendedorTicket,
@@ -129,6 +134,9 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
   perfilDespachador,
 }) => {
   const router = useRouter();
+  const esPedidoEditable = pedido.estado === 'PENDIENTE';
+  const [pedidoParaAnular, setPedidoParaAnular] =
+    useState<PedidoParaAnularPendiente | null>(null);
 
   // Estado de líneas sincronizadas con props del servidor + altas/bajas en Despacho
   const [detallesSync, setDetallesSync] = useState<{
@@ -179,6 +187,15 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
   const [eliminandoDetalleId, setEliminandoDetalleId] = useState<number | null>(
     null
   );
+  const [detalleParaEliminar, setDetalleParaEliminar] = useState<{
+    id_detalle: number;
+    nombre_producto: string;
+    codigo_sku: string;
+    formato: FormatoProductoEnum;
+    kilos_estimados: number;
+    kilos_reales: number;
+    es_cortesia: boolean;
+  } | null>(null);
 
   // Estado de pesos reales por id_detalle (vacío al iniciar para forzar pesaje en gancho)
   const [pesosReales, setPesosReales] = useState<Record<number, string>>(() => {
@@ -522,12 +539,12 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
   };
 
   const handleQuitarItemAgregado = async (idDetalle: number) => {
-    if (eliminandoDetalleId !== null) return;
+    if (!esPedidoEditable || eliminandoDetalleId !== null) return;
     setEliminandoDetalleId(idDetalle);
     setErrorBanner(null);
 
     try {
-      const resultado = await eliminarItemAgregadoDespachoAction({
+      const resultado = await eliminarItemPedidoDespachoAction({
         id_pedido: pedido.id_pedido,
         id_detalle: idDetalle,
       });
@@ -558,8 +575,10 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
         return next;
       });
       router.refresh();
+      setDetalleParaEliminar(null);
     } catch {
-      setErrorBanner('No se pudo quitar la línea agregada del pedido.');
+      setErrorBanner('No se pudo eliminar la línea del pedido.');
+      setDetalleParaEliminar(null);
     } finally {
       setEliminandoDetalleId(null);
     }
@@ -754,7 +773,9 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
       3
     );
     const formularioListo =
-      todasLineasFacturadasValidas && todasCortesiasValidas;
+      esPedidoEditable &&
+      todasLineasFacturadasValidas &&
+      todasCortesiasValidas;
 
     return {
       detallesProcesados,
@@ -772,6 +793,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
     };
   }, [
     detallesActivos,
+    esPedidoEditable,
     pedido.es_pedido_cortesia_pura,
     pesosReales,
     cortesias,
@@ -1221,28 +1243,33 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
-                    <button
-                      type="button"
-                      onClick={abrirModalAgregarProducto}
-                      className="touch-manipulation flex min-h-[46px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-slate-900 bg-[#FFCD00] px-3.5 py-2 text-xs font-black text-slate-950 shadow-sm transition hover:bg-amber-400 active:translate-y-[1px] sm:w-auto"
-                    >
-                      <Plus className="h-4 w-4 text-[#C8102E]" strokeWidth={2.6} />
-                      <span>Agregar producto</span>
-                    </button>
+                  {esPedidoEditable && (
+                    <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
+                      <button
+                        type="button"
+                        onClick={abrirModalAgregarProducto}
+                        className="touch-manipulation flex min-h-[46px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-slate-900 bg-[#FFCD00] px-3.5 py-2 text-xs font-black text-slate-950 shadow-sm transition hover:bg-amber-400 active:translate-y-[1px] sm:w-auto"
+                      >
+                        <Plus
+                          className="h-4 w-4 text-[#C8102E]"
+                          strokeWidth={2.6}
+                        />
+                        <span>+ Agregar producto</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={handleCopiarTodosEstimados}
-                      className="touch-manipulation flex min-h-[46px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white px-3.5 py-2 text-xs font-black text-slate-800 shadow-sm transition hover:border-[#C8102E] hover:bg-red-50/40 hover:text-[#C8102E] active:translate-y-[1px] sm:w-auto"
-                    >
-                      <CheckCheck
-                        className="h-4 w-4 text-[#C8102E]"
-                        strokeWidth={2.4}
-                      />
-                      <span>Copiar Todos los Estimados</span>
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={handleCopiarTodosEstimados}
+                        className="touch-manipulation flex min-h-[46px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white px-3.5 py-2 text-xs font-black text-slate-800 shadow-sm transition hover:border-[#C8102E] hover:bg-red-50/40 hover:text-[#C8102E] active:translate-y-[1px] sm:w-auto"
+                      >
+                        <CheckCheck
+                          className="h-4 w-4 text-[#C8102E]"
+                          strokeWidth={2.4}
+                        />
+                        <span>Copiar Todos los Estimados</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-200">
@@ -1429,57 +1456,75 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                           );
                         })()}
 
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          {item.kilos_estimados > 0 ? (
+                        {esPedidoEditable && (
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {item.kilos_estimados > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopiarEstimado(
+                                    item.id_detalle,
+                                    item.kilos_estimados
+                                  )
+                                }
+                                className="touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-slate-200 bg-slate-50 px-3 py-1 text-xs font-extrabold text-slate-700 transition hover:border-[#C8102E] hover:bg-[#C8102E]/5 hover:text-[#C8102E]"
+                                title="Copiar Estimado"
+                              >
+                                <Copy className="h-3.5 w-3.5" strokeWidth={2.2} />
+                                <span>
+                                  {esPorUnidadItem
+                                    ? `Copiar Est. (${unidadesEstimadasLabel} · ${formatKg(item.kilos_estimados)} kg)`
+                                    : `Copiar Est. (${formatKg(item.kilos_estimados)} kg)`}
+                                </span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
-                              onClick={() =>
-                                handleCopiarEstimado(
-                                  item.id_detalle,
-                                  item.kilos_estimados
-                                )
+                              disabled={
+                                eliminandoDetalleId === item.id_detalle ||
+                                calculos.totalLineasFacturadas <= 1
                               }
-                              className="touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-slate-200 bg-slate-50 px-3 py-1 text-xs font-extrabold text-slate-700 transition hover:border-[#C8102E] hover:bg-[#C8102E]/5 hover:text-[#C8102E]"
-                              title="Copiar Estimado"
-                            >
-                              <Copy className="h-3.5 w-3.5" strokeWidth={2.2} />
-                              <span>
-                                {esPorUnidadItem
-                                  ? `Copiar Est. (${unidadesEstimadasLabel} · ${formatKg(item.kilos_estimados)} kg)`
-                                  : `Copiar Est. (${formatKg(item.kilos_estimados)} kg)`}
-                              </span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={eliminandoDetalleId === item.id_detalle}
                               onClick={() =>
-                                handleQuitarItemAgregado(item.id_detalle)
+                                setDetalleParaEliminar({
+                                  id_detalle: item.id_detalle,
+                                  nombre_producto: item.producto.nombre_producto,
+                                  codigo_sku: item.producto.codigo_sku,
+                                  formato: item.producto.formato,
+                                  kilos_estimados: item.kilos_estimados,
+                                  kilos_reales: item.kilosEfectivos,
+                                  es_cortesia: item.es_cortesia,
+                                })
                               }
-                              className="touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-red-200 bg-red-50/70 px-3 py-1 text-xs font-extrabold text-[#C8102E] transition hover:bg-red-100 disabled:opacity-50"
+                              title={
+                                calculos.totalLineasFacturadas <= 1
+                                  ? 'El pedido debe conservar al menos 1 producto activo. Usa "Anular Pedido" para cancelar todo.'
+                                  : 'Eliminar línea del pedido'
+                              }
+                              className="touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-red-200 bg-red-50/70 px-3 py-1 text-xs font-extrabold text-[#C8102E] transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-45"
                             >
                               <Trash2 className="h-3.5 w-3.5" strokeWidth={2.2} />
                               <span>
                                 {eliminandoDetalleId === item.id_detalle
-                                  ? 'Quitando...'
-                                  : 'Quitar ítem'}
+                                  ? 'Eliminando...'
+                                  : 'Eliminar línea'}
                               </span>
                             </button>
-                          )}
 
-                          {superaStock && (
-                            <span className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-bold text-[#C8102E]">
-                              <AlertTriangle
-                                className="h-3.5 w-3.5 shrink-0"
-                                strokeWidth={2.2}
-                              />
-                              <span>
-                                Excede stock ({formatKg(consumoTotalSku)} /{' '}
-                                {formatKg(stockProducto)} kg)
+                            {superaStock && (
+                              <span className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-bold text-[#C8102E]">
+                                <AlertTriangle
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  strokeWidth={2.2}
+                                />
+                                <span>
+                                  Excede stock ({formatKg(consumoTotalSku)} /{' '}
+                                  {formatKg(stockProducto)} kg)
+                                </span>
                               </span>
-                            </span>
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {/* Bloque derecho: Input Gancho / Paquetes + Botones de ajuste + Subtotal */}
@@ -1504,6 +1549,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                                     inputMode="decimal"
                                     step="1"
                                     min="0"
+                                    disabled={!esPedidoEditable}
                                     placeholder="0"
                                     aria-label={`Paquetes o unidades reales para ${item.producto.nombre_producto}`}
                                     value={unidadesInputValue}
@@ -1542,6 +1588,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                                     inputMode="decimal"
                                     step="0.001"
                                     min="0"
+                                    disabled={!esPedidoEditable}
                                     placeholder="0.000"
                                     aria-label={`Kilos reales para ${item.producto.nombre_producto}`}
                                     value={item.rawStr}
@@ -1564,7 +1611,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                                 </div>
                               </div>
 
-                              {item.rawStr !== '' && (
+                              {esPedidoEditable && item.rawStr !== '' && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1597,34 +1644,36 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                             </div>
 
                             {/* Botones rápidos de paquetes/unidades */}
-                            <div className="flex flex-wrap gap-1.5">
-                              {[
-                                { label: '-1 unid', delta: -1, neg: true },
-                                { label: '+1 unid', delta: 1, neg: false },
-                                { label: '+2 unid', delta: 2, neg: false },
-                                { label: '+5 unid', delta: 5, neg: false },
-                                { label: '+10 unid', delta: 10, neg: false },
-                              ].map((btn) => (
-                                <button
-                                  key={btn.label}
-                                  type="button"
-                                  onClick={() =>
-                                    handleAjustarUnidades(
-                                      item.id_detalle,
-                                      btn.delta,
-                                      pesoUnidadKgItem
-                                    )
-                                  }
-                                  className={`min-h-[38px] flex-1 rounded-lg border px-2.5 py-2 font-mono text-xs font-bold whitespace-nowrap transition active:scale-95 ${
-                                    btn.neg
-                                      ? 'border-red-200 bg-red-50/80 text-[#C8102E] hover:bg-red-100'
-                                      : 'border-purple-300 bg-purple-50/80 text-purple-900 hover:bg-purple-100'
-                                  }`}
-                                >
-                                  {btn.label}
-                                </button>
-                              ))}
-                            </div>
+                            {esPedidoEditable && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {[
+                                  { label: '-1 unid', delta: -1, neg: true },
+                                  { label: '+1 unid', delta: 1, neg: false },
+                                  { label: '+2 unid', delta: 2, neg: false },
+                                  { label: '+5 unid', delta: 5, neg: false },
+                                  { label: '+10 unid', delta: 10, neg: false },
+                                ].map((btn) => (
+                                  <button
+                                    key={btn.label}
+                                    type="button"
+                                    onClick={() =>
+                                      handleAjustarUnidades(
+                                        item.id_detalle,
+                                        btn.delta,
+                                        pesoUnidadKgItem
+                                      )
+                                    }
+                                    className={`min-h-[38px] flex-1 rounded-lg border px-2.5 py-2 font-mono text-xs font-bold whitespace-nowrap transition active:scale-95 ${
+                                      btn.neg
+                                        ? 'border-red-200 bg-red-50/80 text-[#C8102E] hover:bg-red-100'
+                                        : 'border-purple-300 bg-purple-50/80 text-purple-900 hover:bg-purple-100'
+                                    }`}
+                                  >
+                                    {btn.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <>
@@ -1638,6 +1687,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                                   inputMode="decimal"
                                   step="0.001"
                                   min="0"
+                                  disabled={!esPedidoEditable}
                                   placeholder="0.000"
                                   aria-label={`Kilos reales para ${item.producto.nombre_producto}`}
                                   value={item.rawStr}
@@ -1660,7 +1710,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                                 </span>
                               </div>
 
-                              {item.rawStr !== '' && (
+                              {esPedidoEditable && item.rawStr !== '' && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1691,34 +1741,36 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                             </div>
 
                             {/* Botones rápidos de gramos con flex-wrap para evitar recorte en 360px-390px */}
-                            <div className="flex flex-wrap gap-1.5">
-                              {[
-                                { label: '-100g', delta: -0.1, neg: true },
-                                { label: '-50g', delta: -0.05, neg: true },
-                                { label: '+50g', delta: 0.05, neg: false },
-                                { label: '+100g', delta: 0.1, neg: false },
-                                { label: '+500g', delta: 0.5, neg: false },
-                              ].map((btn) => (
-                                <button
-                                  key={btn.label}
-                                  type="button"
-                                  onClick={() =>
-                                    handleAjustarGramos(
-                                      item.id_detalle,
-                                      btn.delta,
-                                      item.kilos_estimados
-                                    )
-                                  }
-                                  className={`min-h-[38px] flex-1 rounded-lg border px-2.5 py-2 font-mono text-xs font-bold whitespace-nowrap transition active:scale-95 ${
-                                    btn.neg
-                                      ? 'border-red-200 bg-red-50/80 text-[#C8102E] hover:bg-red-100'
-                                      : 'border-emerald-300 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-100'
-                                  }`}
-                                >
-                                  {btn.label}
-                                </button>
-                              ))}
-                            </div>
+                            {esPedidoEditable && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {[
+                                  { label: '-100g', delta: -0.1, neg: true },
+                                  { label: '-50g', delta: -0.05, neg: true },
+                                  { label: '+50g', delta: 0.05, neg: false },
+                                  { label: '+100g', delta: 0.1, neg: false },
+                                  { label: '+500g', delta: 0.5, neg: false },
+                                ].map((btn) => (
+                                  <button
+                                    key={btn.label}
+                                    type="button"
+                                    onClick={() =>
+                                      handleAjustarGramos(
+                                        item.id_detalle,
+                                        btn.delta,
+                                        item.kilos_estimados
+                                      )
+                                    }
+                                    className={`min-h-[38px] flex-1 rounded-lg border px-2.5 py-2 font-mono text-xs font-bold whitespace-nowrap transition active:scale-95 ${
+                                      btn.neg
+                                        ? 'border-red-200 bg-red-50/80 text-[#C8102E] hover:bg-red-100'
+                                        : 'border-emerald-300 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-100'
+                                    }`}
+                                  >
+                                    {btn.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </>
                         )}
 
@@ -1792,7 +1844,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                   </div>
                 </div>
 
-                {perfilDespachador.autorizado_cortesias ? (
+                {esPedidoEditable && perfilDespachador.autorizado_cortesias ? (
                   <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
                     <button
                       type="button"
@@ -1969,6 +2021,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                                     inputMode="decimal"
                                     step="0.001"
                                     min="0"
+                                    disabled={!esPedidoEditable}
                                     placeholder="0.000"
                                     value={cort.kilos_reales}
                                     onFocus={(e) => e.target.select()}
@@ -2194,22 +2247,24 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                     <span>Vista Previa Ticket (58mm/80mm)</span>
                   </button>
 
-                  <button
-                    type="button"
-                    disabled={!calculos.formularioListo || enviando}
-                    onClick={() => setModalConfirmacionAbierto(true)}
-                    className="touch-manipulation flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-xl border-b-4 border-red-950 bg-gradient-to-b from-[#C8102E] to-[#9E0B22] px-4 py-3 text-sm font-black uppercase tracking-wide text-white shadow-md transition hover:brightness-105 active:translate-y-[2px] active:border-b-2 disabled:cursor-not-allowed disabled:border-slate-300 disabled:from-slate-300 disabled:to-slate-400 disabled:text-slate-600 disabled:shadow-none"
-                  >
-                    <CheckCircle2
-                      className="h-5 w-5 text-[#FFCD00]"
-                      strokeWidth={2.4}
-                    />
-                    <span>
-                      {enviando
-                        ? 'Procesando Despacho...'
-                        : 'CONFIRMAR DESPACHO Y GENERAR NOTA'}
-                    </span>
-                  </button>
+                  {esPedidoEditable && (
+                    <button
+                      type="button"
+                      disabled={!calculos.formularioListo || enviando}
+                      onClick={() => setModalConfirmacionAbierto(true)}
+                      className="touch-manipulation flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-xl border-b-4 border-red-950 bg-gradient-to-b from-[#C8102E] to-[#9E0B22] px-4 py-3 text-sm font-black uppercase tracking-wide text-white shadow-md transition hover:brightness-105 active:translate-y-[2px] active:border-b-2 disabled:cursor-not-allowed disabled:border-slate-300 disabled:from-slate-300 disabled:to-slate-400 disabled:text-slate-600 disabled:shadow-none"
+                    >
+                      <CheckCircle2
+                        className="h-5 w-5 text-[#FFCD00]"
+                        strokeWidth={2.4}
+                      />
+                      <span>
+                        {enviando
+                          ? 'Procesando Despacho...'
+                          : 'CONFIRMAR DESPACHO Y GENERAR NOTA'}
+                      </span>
+                    </button>
+                  )}
 
                   <Link
                     href="/despacho"
@@ -2218,6 +2273,24 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                     <ArrowLeft className="h-4 w-4" strokeWidth={2.2} />
                     <span>Volver a Bandeja</span>
                   </Link>
+
+                  {esPedidoEditable && (
+                    <button
+                      type="button"
+                      disabled={enviando}
+                      onClick={() =>
+                        setPedidoParaAnular({
+                          id_pedido: pedido.id_pedido,
+                          clienteNombre: pedido.cliente.nombre_comercial,
+                          totalKilosEstimados: calculos.totalKilosEstimados,
+                        })
+                      }
+                      className="touch-manipulation flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border-2 border-red-300 bg-red-50/70 px-4 py-2.5 text-xs font-black uppercase tracking-wide text-[#C8102E] transition hover:bg-[#C8102E] hover:text-white disabled:opacity-50"
+                    >
+                      <Ban className="h-4 w-4" strokeWidth={2.3} />
+                      <span>Anular Pedido</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2857,6 +2930,17 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
         </div>
       )}
 
+      <ModalAnularPedidoPendiente
+        key={pedidoParaAnular?.id_pedido ?? 'none'}
+        pedido={pedidoParaAnular}
+        onClose={() => setPedidoParaAnular(null)}
+        onAnulado={() => {
+          setPedidoParaAnular(null);
+          router.push('/despacho');
+          router.refresh();
+        }}
+      />
+
       {/* MODAL / BOTTOM-SHEET BUSCADOR DE PRODUCTOS PARA CORTESÍA */}
       {cortesiaModalLineId && (
         <div
@@ -3019,6 +3103,121 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                   );
                 })
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE CONFIRMACIÓN SEGURA AL ELIMINAR UN PRODUCTO DEL PEDIDO */}
+      {detalleParaEliminar && (
+        <div
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-confirmar-eliminar-item-titulo"
+          onClick={() =>
+            eliminandoDetalleId === null && setDetalleParaEliminar(null)
+          }
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-t-2xl border-2 border-[#C8102E] bg-white shadow-2xl sm:rounded-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-2 w-full bg-[#C8102E]" />
+
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-red-50/70 px-5 py-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C8102E] text-white">
+                  <Trash2 className="h-5 w-5" strokeWidth={2.3} />
+                </div>
+                <div>
+                  <span className="font-mono text-[11px] font-black uppercase tracking-wider text-[#C8102E]">
+                    CONFIRMAR ELIMINACIÓN
+                  </span>
+                  <h3
+                    id="modal-confirmar-eliminar-item-titulo"
+                    className="text-base font-black text-slate-900 sm:text-lg"
+                  >
+                    ¿Estás seguro de eliminar este producto?
+                  </h3>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={eliminandoDetalleId !== null}
+                onClick={() => setDetalleParaEliminar(null)}
+                aria-label="Cerrar confirmación de eliminación"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <div className="rounded-xl border-2 border-slate-200 bg-slate-50 p-3.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                    {detalleParaEliminar.codigo_sku}
+                  </span>
+                  <span
+                    className={`rounded px-2 py-0.5 font-mono text-[10px] font-black uppercase ${badgeFormatoClass(
+                      detalleParaEliminar.formato
+                    )}`}
+                  >
+                    {detalleParaEliminar.formato}
+                  </span>
+                  {detalleParaEliminar.es_cortesia && (
+                    <span className="rounded bg-purple-100 px-2 py-0.5 font-mono text-[10px] font-black text-purple-900">
+                      CORTESÍA
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 text-base font-black text-slate-950">
+                  {detalleParaEliminar.nombre_producto}
+                </p>
+                <p className="mt-1 font-mono text-xs font-bold text-slate-600">
+                  {detalleParaEliminar.kilos_estimados > 0
+                    ? `Cantidad solicitada: ${formatKg(detalleParaEliminar.kilos_estimados)} kg`
+                    : `Cantidad agregada en despacho: ${formatKg(detalleParaEliminar.kilos_reales)} kg`}
+                </p>
+              </div>
+
+              <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-950">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  Esta acción quitará el producto del pedido{' '}
+                  <strong>#PED-{pedido.id_pedido}</strong> y liberará su
+                  reserva en cámara. Si solo quieres cambiar la cantidad,
+                  cancela y ajusta los kilos/paquetes.
+                </span>
+              </div>
+
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  disabled={eliminandoDetalleId !== null}
+                  onClick={() => setDetalleParaEliminar(null)}
+                  className="min-h-[48px] rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-extrabold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  No, Mantener Producto
+                </button>
+                <button
+                  type="button"
+                  disabled={eliminandoDetalleId !== null}
+                  onClick={() =>
+                    handleQuitarItemAgregado(detalleParaEliminar.id_detalle)
+                  }
+                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-b-4 border-red-950 bg-[#C8102E] px-5 text-xs font-black uppercase text-white shadow transition hover:bg-[#a60d26] disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4 text-[#FFCD00]" strokeWidth={2.3} />
+                  <span>
+                    {eliminandoDetalleId !== null
+                      ? 'Eliminando...'
+                      : 'Sí, Eliminar Producto'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

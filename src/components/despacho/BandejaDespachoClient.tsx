@@ -2,12 +2,15 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowUpDown,
+  Ban,
   Banknote,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -27,6 +30,10 @@ import {
   X,
 } from 'lucide-react';
 import { PlantCardHeaderStrip } from '@/components/forms/PreventaBrandDecor';
+import {
+  ModalAnularPedidoPendiente,
+  type PedidoParaAnularPendiente,
+} from '@/components/despacho/ModalAnularPedidoPendiente';
 import type {
   ClienteDespachoItem,
   DetallePedidoDespachoItem,
@@ -177,6 +184,23 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
   pedidosPendientes,
   perfilDespachador,
 }) => {
+  const router = useRouter();
+  const [anuladasSync, setAnuladasSync] = useState<{
+    base: PedidoDespachoItem[];
+    ids: number[];
+  }>({ base: pedidosPendientes, ids: [] });
+  const [pedidoParaAnular, setPedidoParaAnular] =
+    useState<PedidoParaAnularPendiente | null>(null);
+  const [toastAnulacion, setToastAnulacion] = useState<string | null>(null);
+
+  const pedidosActivos = useMemo(() => {
+    const anuladosSet = new Set(
+      anuladasSync.base === pedidosPendientes ? anuladasSync.ids : []
+    );
+    if (anuladosSet.size === 0) return pedidosPendientes;
+    return pedidosPendientes.filter((p) => !anuladosSet.has(p.id_pedido));
+  }, [pedidosPendientes, anuladasSync]);
+
   // Reloj cliente para calcular espera sin hydration mismatch
   const [ahoraMs, setAhoraMs] = useState<number | null>(null);
   useEffect(() => {
@@ -236,7 +260,7 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
       }
     >();
 
-    pedidosPendientes.forEach((pedido) => {
+    pedidosActivos.forEach((pedido) => {
       pedido.detalle_pedidos.forEach((det) => {
         const key = det.producto.id_producto;
         const actual = mapa.get(key);
@@ -261,7 +285,7 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
       if (deficitB !== deficitA) return deficitB - deficitA;
       return b.kilosComprometidos - a.kilosComprometidos;
     });
-  }, [pedidosPendientes]);
+  }, [pedidosActivos]);
 
   const totalesGlobales = useMemo(() => {
     let totalKilosBandeja = 0;
@@ -285,7 +309,7 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
 
   const zonasDisponibles = useMemo(() => {
     const map = new Map<number, string>();
-    pedidosPendientes.forEach((p) => {
+    pedidosActivos.forEach((p) => {
       map.set(p.cliente.zona.id_zona, p.cliente.zona.nombre_zona);
     });
     return Array.from(map.entries())
@@ -294,14 +318,14 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
         nombre_zona,
       }))
       .sort((a, b) => a.nombre_zona.localeCompare(b.nombre_zona));
-  }, [pedidosPendientes]);
+  }, [pedidosActivos]);
 
   const vendedoresDisponibles = useMemo(() => {
     const map = new Map<
       number,
       { nombre_completo: string; codigo_vendedor: string }
     >();
-    pedidosPendientes.forEach((p) => {
+    pedidosActivos.forEach((p) => {
       map.set(p.vendedor.id_usuario, {
         nombre_completo:
           p.vendedor.nombre_completo.trim() || 'VENDEDOR SIN ASIGNAR',
@@ -314,12 +338,12 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
         ...data,
       }))
       .sort((a, b) => a.nombre_completo.localeCompare(b.nombre_completo));
-  }, [pedidosPendientes]);
+  }, [pedidosActivos]);
 
   const pedidosBaseSinFecha = useMemo(() => {
     const query = busqueda.trim().toLowerCase();
 
-    return pedidosPendientes.filter((pedido) => {
+    return pedidosActivos.filter((pedido) => {
       if (
         zonaSeleccionada !== 'TODAS' &&
         String(pedido.cliente.zona.id_zona) !== zonaSeleccionada
@@ -360,7 +384,7 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
       }
       return true;
     });
-  }, [pedidosPendientes, zonaSeleccionada, vendedorSeleccionado, busqueda]);
+  }, [pedidosActivos, zonaSeleccionada, vendedorSeleccionado, busqueda]);
 
   const conteosFecha = useMemo(() => {
     let hoy = 0;
@@ -418,6 +442,25 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
 
   return (
     <div className="relative space-y-4 pb-20 text-slate-900 selection:bg-[#FFCD00] selection:text-slate-950 md:pb-4">
+      {toastAnulacion && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border-l-4 border-[#FFCD00] bg-slate-950 px-4 py-3 text-white shadow-lg"
+        >
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-[#FFCD00]" />
+            <span>{toastAnulacion}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToastAnulacion(null)}
+            aria-label="Cerrar aviso"
+            className="rounded-lg p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       {/* ====================================================================
           CABECERA COMPACTA DEL MÓDULO (SIN DUPLICAR DASHBOARDSHELL)
          ==================================================================== */}
@@ -801,7 +844,7 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
           </span>
         </div>
 
-        {pedidosPendientes.length === 0 ? (
+        {pedidosActivos.length === 0 ? (
           <div className="rounded-2xl border-2 border-slate-200 bg-white px-6 py-12 text-center shadow-xs">
             <Package className="mx-auto h-10 w-10 text-emerald-600" />
             <p className="mt-2 text-base font-black text-slate-900">
@@ -1103,6 +1146,23 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
                       <Printer className="h-3.5 w-3.5 text-[#C8102E]" />
                       <span>Ver / Imprimir Ticket</span>
                     </Link>
+
+                    {pedido.estado === 'PENDIENTE' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPedidoParaAnular({
+                            id_pedido: pedido.id_pedido,
+                            clienteNombre: pedido.cliente.nombre_comercial,
+                            totalKilosEstimados,
+                          })
+                        }
+                        className="touch-manipulation inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border-2 border-red-200 bg-red-50/70 px-3 text-xs font-black uppercase text-[#C8102E] transition hover:bg-[#C8102E] hover:text-white"
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        <span>Anular Pedido</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>
@@ -1147,6 +1207,25 @@ export const BandejaDespachoClient: React.FC<BandejaDespachoClientProps> = ({
           </Link>
         </div>
       )}
+      <ModalAnularPedidoPendiente
+        key={pedidoParaAnular?.id_pedido ?? 'none'}
+        pedido={pedidoParaAnular}
+        onClose={() => setPedidoParaAnular(null)}
+        onAnulado={(idPedido) => {
+          setAnuladasSync((prev) => ({
+            base: pedidosPendientes,
+            ids: [
+              ...(prev.base === pedidosPendientes ? prev.ids : []),
+              idPedido,
+            ],
+          }));
+          setPedidoParaAnular(null);
+          setToastAnulacion(
+            `Pedido #PED-${idPedido} anulado. Stock comprometido liberado.`
+          );
+          router.refresh();
+        }}
+      />
     </div>
   );
 };

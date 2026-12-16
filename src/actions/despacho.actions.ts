@@ -30,6 +30,15 @@ export type EliminarItemAgregadoDespachoResult =
   | { ok: true; id_detalle: number }
   | { ok: false; error: string };
 
+export interface AnularPedidoPendienteDespachoInput {
+  id_pedido: number;
+  motivo: string;
+}
+
+export type AnularPedidoPendienteDespachoResult =
+  | { ok: true; id_pedido: number }
+  | { ok: false; error: string };
+
 export interface ConfirmarDespachoDetalleInput {
   id_detalle: number;
   kilos_reales: number;
@@ -237,10 +246,11 @@ export async function agregarItemPedidoDespachoAction(
 }
 
 /**
- * Elimina de `detalle_pedidos` una línea agregada desde Despacho (`kilos_estimados === 0`)
- * mientras el pedido siga en estado `PENDIENTE`.
+ * Elimina cualquier línea de `detalle_pedidos` mientras el pedido siga `PENDIENTE`,
+ * validando que conserve al menos 1 ítem activo y liberando `stock_comprometido_kilos`
+ * si la línea provenía de preventa (`kilos_estimados > 0`).
  */
-export async function eliminarItemAgregadoDespachoAction(
+export async function eliminarItemPedidoDespachoAction(
   input: EliminarItemAgregadoDespachoInput
 ): Promise<EliminarItemAgregadoDespachoResult> {
   const usuario = await getUsuarioConPerfilActivo();
@@ -268,7 +278,7 @@ export async function eliminarItemAgregadoDespachoAction(
     ? createSupabaseAdminClient()
     : supabase;
 
-  const [pedidoRes, detRes] = await Promise.all([
+  const [pedidoRes, detallesPedidoRes] = await Promise.all([
     dbClient
       .from('pedidos')
       .select('id_pedido, estado')
@@ -276,10 +286,8 @@ export async function eliminarItemAgregadoDespachoAction(
       .maybeSingle(),
     dbClient
       .from('detalle_pedidos')
-      .select('id_detalle, id_pedido, kilos_estimados')
-      .eq('id_detalle', input.id_detalle)
-      .eq('id_pedido', input.id_pedido)
-      .maybeSingle(),
+      .select('id_detalle, id_pedido, id_producto, kilos_estimados')
+      .eq('id_pedido', input.id_pedido),
   ]);
 
   if (pedidoRes.error || !pedidoRes.data) {
@@ -288,17 +296,35 @@ export async function eliminarItemAgregadoDespachoAction(
   if (pedidoRes.data.estado !== 'PENDIENTE') {
     return {
       ok: false,
-      error: 'Solo se pueden quitar ítems en pedidos PENDIENTES.',
+      error:
+        'Solo se pueden quitar ítems mientras el pedido está en estado PENDIENTE.',
     };
   }
-  if (detRes.error || !detRes.data) {
-    return { ok: false, error: 'No se encontró la línea del pedido.' };
-  }
-  if (Number(detRes.data.kilos_estimados ?? 0) > 0) {
+  if (detallesPedidoRes.error) {
     return {
       ok: false,
       error:
-        'Solo se pueden quitar líneas agregadas en despacho; las líneas originales de preventa deben pesarse.',
+        detallesPedidoRes.error.message ||
+        'No se pudieron consultar las líneas del pedido.',
+    };
+  }
+
+  const lineas = (detallesPedidoRes.data ?? []) as {
+    id_detalle: number;
+    id_pedido: number;
+    id_producto: number;
+    kilos_estimados: number;
+  }[];
+
+  const detTarget = lineas.find((d) => Number(d.id_detalle) === input.id_detalle);
+  if (!detTarget) {
+    return { ok: false, error: 'No se encontró la línea del pedido.' };
+  }
+  if (lineas.length <= 1) {
+    return {
+      ok: false,
+      error:
+        'El pedido debe conservar al menos 1 producto activo. Si el cliente canceló todo, usa "Anular Pedido".',
     };
   }
 
@@ -315,12 +341,198 @@ export async function eliminarItemAgregadoDespachoAction(
     };
   }
 
+  const kilosEstimadosLiberar = redondearKilos3Decimales(
+    Number(detTarget.kilos_estimados ?? 0)
+  );
+  if (kilosEstimadosLiberar > 0) {
+    const { data: prodRow } = await dbClient
+      .from('productos')
+      .select('id_producto, stock_comprometido_kilos')
+      .eq('id_producto', detTarget.id_producto)
+      .maybeSingle();
+
+    if (prodRow) {
+      const compActual = Number(prodRow.stock_comprometido_kilos ?? 0);
+      const compNuevo = Math.max(
+        0,
+        redondearKilos3Decimales(compActual - kilosEstimadosLiberar)
+      );
+      await dbClient
+        .from('productos')
+        .update({ stock_comprometido_kilos: compNuevo })
+        .eq('id_producto', detTarget.id_producto);
+    }
+  }
+
   revalidatePath('/despacho');
   revalidatePath(`/despacho/${input.id_pedido}`);
+  revalidatePath('/produccion/lotes');
+  revalidatePath('/produccion/transformacion');
+  revalidatePath('/vendedor/nueva-venta');
   revalidatePath('/vendedor/mis-pedidos');
   revalidatePath('/admin/historial');
 
   return { ok: true, id_detalle: input.id_detalle };
+}
+
+/** Alias retrocompatible para consumidores existentes. */
+export const eliminarItemAgregadoDespachoAction =
+  eliminarItemPedidoDespachoAction;
+
+/**
+ * Anula un pedido `PENDIENTE` desde Despacho con motivo obligatorio,
+ * dejando traza en `observaciones` y liberando `stock_comprometido_kilos`
+ * sin alterar `stock_fisico_kilos` (no salió producto de cámara).
+ */
+export async function anularPedidoPendienteDespachoAction(
+  input: AnularPedidoPendienteDespachoInput
+): Promise<AnularPedidoPendienteDespachoResult> {
+  const usuario = await getUsuarioConPerfilActivo();
+  if (
+    !usuario ||
+    (usuario.rol !== 'DESPACHADOR' && usuario.rol !== 'ADMINISTRADOR')
+  ) {
+    return {
+      ok: false,
+      error: 'Sesión no autorizada para anular pedidos en despacho.',
+    };
+  }
+
+  if (!Number.isInteger(input.id_pedido) || input.id_pedido <= 0) {
+    return { ok: false, error: 'Identificador de pedido inválido.' };
+  }
+
+  const motivoLimpio = (input.motivo ?? '').trim();
+  if (motivoLimpio.length < 5) {
+    return {
+      ok: false,
+      error:
+        'Debes ingresar un motivo de cancelación de al menos 5 caracteres.',
+    };
+  }
+
+  const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
+
+  const [pedidoRes, detallesRes] = await Promise.all([
+    dbClient
+      .from('pedidos')
+      .select('id_pedido, estado, observaciones')
+      .eq('id_pedido', input.id_pedido)
+      .maybeSingle(),
+    dbClient
+      .from('detalle_pedidos')
+      .select('id_producto, kilos_estimados')
+      .eq('id_pedido', input.id_pedido),
+  ]);
+
+  if (pedidoRes.error || !pedidoRes.data) {
+    return {
+      ok: false,
+      error: pedidoRes.error?.message || 'No se encontró el pedido.',
+    };
+  }
+
+  if (pedidoRes.data.estado !== 'PENDIENTE') {
+    return {
+      ok: false,
+      error:
+        'Solo se pueden anular desde Despacho los pedidos en estado PENDIENTE. Los pedidos despachados solo pueden ser anulados por Administración.',
+    };
+  }
+
+  const fechaBolivia = new Intl.DateTimeFormat('es-BO', {
+    timeZone: 'America/La_Paz',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date());
+
+  const trazaAnulacion = `[ANULADO EN DESPACHO por ${usuario.nombre_completo} · ${fechaBolivia}]: ${motivoLimpio}`;
+  const obsActual = (pedidoRes.data.observaciones ?? '').trim();
+  const nuevasObservaciones = obsActual
+    ? `${obsActual} | ${trazaAnulacion}`
+    : trazaAnulacion;
+
+  const { data: updatedPedido, error: updateError } = await dbClient
+    .from('pedidos')
+    .update({
+      estado: 'ANULADO',
+      observaciones: nuevasObservaciones,
+    })
+    .eq('id_pedido', input.id_pedido)
+    .eq('estado', 'PENDIENTE')
+    .select('id_pedido')
+    .maybeSingle();
+
+  if (updateError || !updatedPedido) {
+    return {
+      ok: false,
+      error:
+        updateError?.message ||
+        'No se pudo anular el pedido porque cambió de estado.',
+    };
+  }
+
+  // Liberar únicamente stock_comprometido_kilos (sin tocar stock_fisico_kilos)
+  const comprometidoPorProd = new Map<number, number>();
+  for (const det of (detallesRes.data ?? []) as {
+    id_producto: number;
+    kilos_estimados: number;
+  }[]) {
+    const idProd = Number(det.id_producto);
+    const kg = redondearKilos3Decimales(Number(det.kilos_estimados ?? 0));
+    if (idProd > 0 && kg > 0) {
+      comprometidoPorProd.set(
+        idProd,
+        redondearKilos3Decimales((comprometidoPorProd.get(idProd) ?? 0) + kg)
+      );
+    }
+  }
+
+  if (comprometidoPorProd.size > 0) {
+    const prodIds = Array.from(comprometidoPorProd.keys());
+    const { data: prodsData } = await dbClient
+      .from('productos')
+      .select('id_producto, stock_comprometido_kilos')
+      .in('id_producto', prodIds);
+
+    await Promise.all(
+      ((prodsData ?? []) as {
+        id_producto: number;
+        stock_comprometido_kilos: number;
+      }[]).map((prod) => {
+        const liberar = comprometidoPorProd.get(Number(prod.id_producto)) ?? 0;
+        const nuevoComprometido = Math.max(
+          0,
+          redondearKilos3Decimales(
+            Number(prod.stock_comprometido_kilos ?? 0) - liberar
+          )
+        );
+        return dbClient
+          .from('productos')
+          .update({ stock_comprometido_kilos: nuevoComprometido })
+          .eq('id_producto', prod.id_producto);
+      })
+    );
+  }
+
+  revalidatePath('/despacho');
+  revalidatePath(`/despacho/${input.id_pedido}`);
+  revalidatePath('/despacho/historial');
+  revalidatePath('/produccion/lotes');
+  revalidatePath('/produccion/transformacion');
+  revalidatePath('/vendedor/nueva-venta');
+  revalidatePath('/vendedor/mis-pedidos');
+  revalidatePath('/vendedor');
+  revalidatePath('/admin/historial');
+
+  return { ok: true, id_pedido: input.id_pedido };
 }
 
 /**

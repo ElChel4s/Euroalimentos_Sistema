@@ -20,6 +20,7 @@ import {
   Gift,
   Info,
   Layers,
+  Lock,
   MapPin,
   Package,
   PackageCheck,
@@ -35,7 +36,11 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { confirmarDespachoAction } from '@/actions/despacho.actions';
+import {
+  agregarItemPedidoDespachoAction,
+  confirmarDespachoAction,
+  eliminarItemAgregadoDespachoAction,
+} from '@/actions/despacho.actions';
 import { PlantCardHeaderStrip } from '@/components/forms/PreventaBrandDecor';
 import {
   resolverNombreVendedorTicket,
@@ -44,6 +49,7 @@ import {
   type PedidoTicketTermico,
 } from '@/components/tickets/TicketTermicoEpson';
 import type {
+  DetallePedidoDespachoItem,
   PedidoDespachoItem,
   PerfilDespachadorResumen,
   ProductoCatalogoPesajeItem,
@@ -124,10 +130,54 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
 }) => {
   const router = useRouter();
 
-  // Productos elegibles para cortesías: catálogo activo completo (los 19 productos reales)
+  // Estado de líneas sincronizadas con props del servidor + altas/bajas en Despacho
+  const [detallesSync, setDetallesSync] = useState<{
+    base: DetallePedidoDespachoItem[];
+    added: DetallePedidoDespachoItem[];
+    removedIds: number[];
+  }>({ base: pedido.detalle_pedidos, added: [], removedIds: [] });
+
+  const detallesActivos = useMemo(() => {
+    const sameBase = detallesSync.base === pedido.detalle_pedidos;
+    const removedSet = new Set(sameBase ? detallesSync.removedIds : []);
+    const baseFiltrados = pedido.detalle_pedidos.filter(
+      (d) => !removedSet.has(d.id_detalle)
+    );
+    if (!sameBase || detallesSync.added.length === 0) {
+      return baseFiltrados;
+    }
+    const existingIds = new Set(baseFiltrados.map((d) => d.id_detalle));
+    const extras = detallesSync.added.filter(
+      (d) => !existingIds.has(d.id_detalle)
+    );
+    return [...baseFiltrados, ...extras];
+  }, [pedido.detalle_pedidos, detallesSync]);
+
+  // Productos elegibles para cortesías y para agregar al pedido: catálogo activo completo
   const productosCortesiaElegibles = useMemo(
     () => productosCatalogo,
     [productosCatalogo]
+  );
+
+  // Estado para modal "+ Agregar producto" en Despacho
+  const [modalAgregarProdAbierto, setModalAgregarProdAbierto] = useState(false);
+  const [busquedaAgregarProd, setBusquedaAgregarProd] = useState('');
+  const [formatoAgregarFiltro, setFormatoAgregarFiltro] = useState<
+    'TODOS' | 'GRANEL' | 'VACIO'
+  >('TODOS');
+  const [productoAgregarSeleccionado, setProductoAgregarSeleccionado] =
+    useState<ProductoCatalogoPesajeItem | null>(null);
+  const [modoIngresoAgregar, setModoIngresoAgregar] = useState<
+    'UNIDADES' | 'KILOS'
+  >('KILOS');
+  const [cantidadAgregarRaw, setCantidadAgregarRaw] = useState('');
+  const [agregarEsCortesia, setAgregarEsCortesia] = useState(false);
+  const [guardandoNuevoItem, setGuardandoNuevoItem] = useState(false);
+  const [errorModalAgregar, setErrorModalAgregar] = useState<string | null>(
+    null
+  );
+  const [eliminandoDetalleId, setEliminandoDetalleId] = useState<number | null>(
+    null
   );
 
   // Estado de pesos reales por id_detalle (vacío al iniciar para forzar pesaje en gancho)
@@ -190,6 +240,23 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
       );
     });
   }, [productosCortesiaElegibles, busquedaCortesiaProd, formatoCortesiaFiltro]);
+
+  const productosAgregarFiltrados = useMemo(() => {
+    const q = busquedaAgregarProd.trim().toLowerCase();
+    return productosCatalogo.filter((prod) => {
+      if (
+        formatoAgregarFiltro !== 'TODOS' &&
+        prod.formato !== formatoAgregarFiltro
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        prod.codigo_sku.toLowerCase().includes(q) ||
+        prod.nombre_producto.toLowerCase().includes(q)
+      );
+    });
+  }, [productosCatalogo, busquedaAgregarProd, formatoAgregarFiltro]);
 
   const lineaCortesiaActivaModal = useMemo(
     () =>
@@ -319,11 +386,183 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
   const handleCopiarTodosEstimados = () => {
     setErrorBanner(null);
     setUnidadesDraft({});
-    const nuevoMapa: Record<number, string> = {};
-    pedido.detalle_pedidos.forEach((item) => {
-      nuevoMapa[item.id_detalle] = item.kilos_estimados.toFixed(3);
+    setPesosReales((prev) => {
+      const nuevoMapa: Record<number, string> = {};
+      detallesActivos.forEach((item) => {
+        if (item.kilos_estimados > 0) {
+          nuevoMapa[item.id_detalle] = item.kilos_estimados.toFixed(3);
+        } else if (prev[item.id_detalle]) {
+          nuevoMapa[item.id_detalle] = prev[item.id_detalle];
+        }
+      });
+      return nuevoMapa;
     });
-    setPesosReales(nuevoMapa);
+  };
+
+  const abrirModalAgregarProducto = () => {
+    setBusquedaAgregarProd('');
+    setFormatoAgregarFiltro('TODOS');
+    setProductoAgregarSeleccionado(null);
+    setModoIngresoAgregar('KILOS');
+    setCantidadAgregarRaw('');
+    setAgregarEsCortesia(false);
+    setErrorModalAgregar(null);
+    setModalAgregarProdAbierto(true);
+  };
+
+  const handleSeleccionarProductoAgregar = (
+    prod: ProductoCatalogoPesajeItem
+  ) => {
+    const esUnid =
+      String(prod.unidad_medida ?? 'KILO').toUpperCase() === 'UNIDAD' &&
+      prod.peso_unidad_kilos > 0;
+    setProductoAgregarSeleccionado(prod);
+    setModoIngresoAgregar(esUnid ? 'UNIDADES' : 'KILOS');
+    setCantidadAgregarRaw(esUnid ? '1' : '');
+    setAgregarEsCortesia(false);
+    setErrorModalAgregar(null);
+  };
+
+  const calculosAgregarModal = useMemo(() => {
+    if (!productoAgregarSeleccionado) {
+      return {
+        esUnidad: false,
+        pesoUnidadKg: 1,
+        cantidadNum: 0,
+        kilosCalculados: 0,
+        subtotalBs: 0,
+      };
+    }
+    const esUnidad =
+      String(
+        productoAgregarSeleccionado.unidad_medida ?? 'KILO'
+      ).toUpperCase() === 'UNIDAD' &&
+      productoAgregarSeleccionado.peso_unidad_kilos > 0;
+    const pesoUnidadKg = esUnidad
+      ? productoAgregarSeleccionado.peso_unidad_kilos
+      : 1;
+    const rawNum = parseFloat(cantidadAgregarRaw);
+    const cantidadNum = !Number.isNaN(rawNum) && rawNum > 0 ? rawNum : 0;
+    const kilosCalculados =
+      esUnidad && modoIngresoAgregar === 'UNIDADES'
+        ? roundTo(cantidadNum * pesoUnidadKg, 3)
+        : roundTo(cantidadNum, 3);
+    const subtotalBs = agregarEsCortesia
+      ? 0
+      : Number(
+          (kilosCalculados * productoAgregarSeleccionado.precio_kilo_bs).toFixed(
+            2
+          )
+        );
+    return {
+      esUnidad,
+      pesoUnidadKg,
+      cantidadNum,
+      kilosCalculados,
+      subtotalBs,
+    };
+  }, [
+    productoAgregarSeleccionado,
+    cantidadAgregarRaw,
+    modoIngresoAgregar,
+    agregarEsCortesia,
+  ]);
+
+  const handleConfirmarAgregarProducto = async () => {
+    if (
+      !productoAgregarSeleccionado ||
+      calculosAgregarModal.kilosCalculados <= 0 ||
+      guardandoNuevoItem
+    ) {
+      setErrorModalAgregar(
+        'Ingresa una cantidad o peso mayor a 0.000 kg antes de agregar.'
+      );
+      return;
+    }
+    setGuardandoNuevoItem(true);
+    setErrorModalAgregar(null);
+
+    try {
+      const resultado = await agregarItemPedidoDespachoAction({
+        id_pedido: pedido.id_pedido,
+        id_producto: productoAgregarSeleccionado.id_producto,
+        kilos_reales: calculosAgregarModal.kilosCalculados,
+        es_cortesia: agregarEsCortesia,
+      });
+
+      if (!resultado.ok) {
+        setErrorModalAgregar(resultado.error);
+        return;
+      }
+
+      const nuevoDetalle = resultado.detalle;
+      setDetallesSync((prev) => ({
+        base: pedido.detalle_pedidos,
+        added: [
+          ...(prev.base === pedido.detalle_pedidos ? prev.added : []),
+          nuevoDetalle,
+        ],
+        removedIds: prev.base === pedido.detalle_pedidos ? prev.removedIds : [],
+      }));
+      setPesosReales((prev) => ({
+        ...prev,
+        [nuevoDetalle.id_detalle]: Number(
+          nuevoDetalle.kilos_reales ?? calculosAgregarModal.kilosCalculados
+        ).toFixed(3),
+      }));
+      setModalAgregarProdAbierto(false);
+      router.refresh();
+    } catch {
+      setErrorModalAgregar(
+        'No se pudo guardar el producto en el pedido. Verifica tu conexión.'
+      );
+    } finally {
+      setGuardandoNuevoItem(false);
+    }
+  };
+
+  const handleQuitarItemAgregado = async (idDetalle: number) => {
+    if (eliminandoDetalleId !== null) return;
+    setEliminandoDetalleId(idDetalle);
+    setErrorBanner(null);
+
+    try {
+      const resultado = await eliminarItemAgregadoDespachoAction({
+        id_pedido: pedido.id_pedido,
+        id_detalle: idDetalle,
+      });
+
+      if (!resultado.ok) {
+        setErrorBanner(resultado.error);
+        return;
+      }
+
+      setDetallesSync((prev) => ({
+        base: pedido.detalle_pedidos,
+        added: (prev.base === pedido.detalle_pedidos ? prev.added : []).filter(
+          (d) => d.id_detalle !== idDetalle
+        ),
+        removedIds: [
+          ...(prev.base === pedido.detalle_pedidos ? prev.removedIds : []),
+          idDetalle,
+        ],
+      }));
+      setPesosReales((prev) => {
+        const next = { ...prev };
+        delete next[idDetalle];
+        return next;
+      });
+      setUnidadesDraft((prev) => {
+        const next = { ...prev };
+        delete next[idDetalle];
+        return next;
+      });
+      router.refresh();
+    } catch {
+      setErrorBanner('No se pudo quitar la línea agregada del pedido.');
+    } finally {
+      setEliminandoDetalleId(null);
+    }
   };
 
   const handleAgregarCortesia = (
@@ -410,7 +649,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
   // ============================================================================
 
   const calculos = useMemo(() => {
-    const detallesProcesados = pedido.detalle_pedidos.map((det) => {
+    const detallesProcesados = detallesActivos.map((det) => {
       const rawStr = pesosReales[det.id_detalle] ?? '';
       const kilosInputNum = parseFloat(rawStr);
       const valido = !Number.isNaN(kilosInputNum) && kilosInputNum > 0;
@@ -497,7 +736,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
       );
       const stockRef =
         prodCatalogo?.stock_fisico_kilos ??
-        pedido.detalle_pedidos.find((d) => d.id_producto === idProd)?.producto
+        detallesActivos.find((d) => d.id_producto === idProd)?.producto
           .stock_fisico_kilos;
       if (stockRef !== undefined && kilosTotales > stockRef) {
         hayExcesoStock = true;
@@ -527,12 +766,12 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
       totalKilosFisicos,
       totalCobrarBs,
       lineasPesadasCount,
-      totalLineasFacturadas: pedido.detalle_pedidos.length,
+      totalLineasFacturadas: detallesActivos.length,
       formularioListo,
       hayExcesoStock,
     };
   }, [
-    pedido.detalle_pedidos,
+    detallesActivos,
     pedido.es_pedido_cortesia_pura,
     pesosReales,
     cortesias,
@@ -985,6 +1224,15 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                   <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
                     <button
                       type="button"
+                      onClick={abrirModalAgregarProducto}
+                      className="touch-manipulation flex min-h-[46px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-slate-900 bg-[#FFCD00] px-3.5 py-2 text-xs font-black text-slate-950 shadow-sm transition hover:bg-amber-400 active:translate-y-[1px] sm:w-auto"
+                    >
+                      <Plus className="h-4 w-4 text-[#C8102E]" strokeWidth={2.6} />
+                      <span>Agregar producto</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={handleCopiarTodosEstimados}
                       className="touch-manipulation flex min-h-[46px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white px-3.5 py-2 text-xs font-black text-slate-800 shadow-sm transition hover:border-[#C8102E] hover:bg-red-50/40 hover:text-[#C8102E] active:translate-y-[1px] sm:w-auto"
                     >
@@ -1109,6 +1357,11 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                                     CORTESÍA (0.00 Bs)
                                   </span>
                                 )}
+                                {item.kilos_estimados === 0 && (
+                                  <span className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-black uppercase text-emerald-900">
+                                    AGREGADO EN DESPACHO
+                                  </span>
+                                )}
                               </div>
 
                               <h3 className="break-words text-sm font-black leading-snug text-slate-900 sm:text-base">
@@ -1177,24 +1430,42 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                         })()}
 
                         <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleCopiarEstimado(
-                                item.id_detalle,
-                                item.kilos_estimados
-                              )
-                            }
-                            className="touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-slate-200 bg-slate-50 px-3 py-1 text-xs font-extrabold text-slate-700 transition hover:border-[#C8102E] hover:bg-[#C8102E]/5 hover:text-[#C8102E]"
-                            title="Copiar Estimado"
-                          >
-                            <Copy className="h-3.5 w-3.5" strokeWidth={2.2} />
-                            <span>
-                              {esPorUnidadItem
-                                ? `Copiar Est. (${unidadesEstimadasLabel} · ${formatKg(item.kilos_estimados)} kg)`
-                                : `Copiar Est. (${formatKg(item.kilos_estimados)} kg)`}
-                            </span>
-                          </button>
+                          {item.kilos_estimados > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopiarEstimado(
+                                  item.id_detalle,
+                                  item.kilos_estimados
+                                )
+                              }
+                              className="touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-slate-200 bg-slate-50 px-3 py-1 text-xs font-extrabold text-slate-700 transition hover:border-[#C8102E] hover:bg-[#C8102E]/5 hover:text-[#C8102E]"
+                              title="Copiar Estimado"
+                            >
+                              <Copy className="h-3.5 w-3.5" strokeWidth={2.2} />
+                              <span>
+                                {esPorUnidadItem
+                                  ? `Copiar Est. (${unidadesEstimadasLabel} · ${formatKg(item.kilos_estimados)} kg)`
+                                  : `Copiar Est. (${formatKg(item.kilos_estimados)} kg)`}
+                              </span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={eliminandoDetalleId === item.id_detalle}
+                              onClick={() =>
+                                handleQuitarItemAgregado(item.id_detalle)
+                              }
+                              className="touch-manipulation inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-red-200 bg-red-50/70 px-3 py-1 text-xs font-extrabold text-[#C8102E] transition hover:bg-red-100 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={2.2} />
+                              <span>
+                                {eliminandoDetalleId === item.id_detalle
+                                  ? 'Quitando...'
+                                  : 'Quitar ítem'}
+                              </span>
+                            </button>
+                          )}
 
                           {superaStock && (
                             <span className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-bold text-[#C8102E]">
@@ -1313,8 +1584,8 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                             <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5">
                               <span className="font-mono text-[11px] font-bold text-slate-600">
                                 {item.valido
-                                  ? `${unidadesInputValue || '0'} unid. = ${formatKg(item.kilosEfectivos)} kg reales`
-                                  : `1 unid. = ${formatKg(pesoUnidadKgItem)} kg`}
+                                  ? `${unidadesInputValue || '0'} paq. = ${formatKg(item.kilosEfectivos)} kg reales`
+                                  : `1 paq. = ${formatKg(pesoUnidadKgItem)} kg`}
                               </span>
                               <span
                                 className={`font-mono text-base font-black tabular-nums ${
@@ -1575,7 +1846,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                   <div className="space-y-3">
                     {calculos.cortesiasProcesadas.map((cort, cIdx) => {
                       const inputRefIndex =
-                        pedido.detalle_pedidos.length + cIdx;
+                        detallesActivos.length + cIdx;
                       const consumoTotalSku = cort.producto
                         ? (calculos.consumoPorProducto[
                             cort.producto.id_producto
@@ -2167,6 +2438,421 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: + AGREGAR PRODUCTO AL PEDIDO PENDIENTE (PRECIO BLOQUEADO + SOPORTE UNIDAD) */}
+      {modalAgregarProdAbierto && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/65 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-agregar-producto-titulo"
+        >
+          <div
+            className="fixed inset-0"
+            onClick={() =>
+              !guardandoNuevoItem && setModalAgregarProdAbierto(false)
+            }
+          />
+
+          <div className="relative z-10 flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border-2 border-slate-200 bg-white shadow-2xl sm:rounded-2xl">
+            <div className="flex h-1.5 w-full shrink-0">
+              <div className="w-2/3 bg-[#C8102E]" />
+              <div className="w-1/3 bg-[#FFCD00]" />
+            </div>
+
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3.5">
+              <div className="min-w-0">
+                <h3
+                  id="modal-agregar-producto-titulo"
+                  className="text-base font-black tracking-tight text-slate-900"
+                >
+                  Agregar Producto al Pedido #PED-{pedido.id_pedido}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Precio oficial bloqueado de catálogo (solo lectura). El
+                  descuento en Kardex se ejecutará al confirmar el despacho.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={guardandoNuevoItem}
+                onClick={() => setModalAgregarProdAbierto(false)}
+                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                aria-label="Cerrar modal agregar producto"
+              >
+                <X className="h-5 w-5" strokeWidth={2.2} />
+              </button>
+            </div>
+
+            {!productoAgregarSeleccionado ? (
+              <>
+                <div className="space-y-2.5 border-b border-slate-200 bg-white p-3.5">
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-3.5 h-5 w-5 -translate-y-1/2 text-slate-400"
+                      strokeWidth={2}
+                    />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={busquedaAgregarProd}
+                      onChange={(e) => setBusquedaAgregarProd(e.target.value)}
+                      placeholder="Buscar por SKU (ej. CHMOR001) o nombre..."
+                      className="min-h-[48px] w-full rounded-xl border-2 border-slate-200 bg-slate-50/70 pr-9 pl-11 text-base text-slate-900 shadow-inner transition focus:border-[#C8102E] focus:bg-white focus:ring-4 focus:ring-[#FFCD00]/30 focus:outline-none"
+                    />
+                    {busquedaAgregarProd && (
+                      <button
+                        type="button"
+                        onClick={() => setBusquedaAgregarProd('')}
+                        aria-label="Limpiar búsqueda"
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['TODOS', 'GRANEL', 'VACIO'] as const).map((fmt) => (
+                      <button
+                        key={fmt}
+                        type="button"
+                        onClick={() => setFormatoAgregarFiltro(fmt)}
+                        className={`min-h-[38px] rounded-xl border px-3 font-mono text-xs font-bold transition ${
+                          formatoAgregarFiltro === fmt
+                            ? 'border-slate-900 bg-slate-900 text-[#FFCD00]'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {fmt === 'TODOS' ? 'Todos' : fmt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
+                  {productosAgregarFiltrados.length === 0 ? (
+                    <div className="py-10 text-center text-slate-500">
+                      <p className="text-sm font-semibold">
+                        No se encontraron productos con &ldquo;
+                        {busquedaAgregarProd}&rdquo;
+                      </p>
+                    </div>
+                  ) : (
+                    productosAgregarFiltrados.map((prod) => {
+                      const esUnid =
+                        String(prod.unidad_medida ?? 'KILO').toUpperCase() ===
+                          'UNIDAD' && prod.peso_unidad_kilos > 0;
+                      const pesoUnit = esUnid ? prod.peso_unidad_kilos : 1;
+                      const precioPaq = Number(
+                        (prod.precio_kilo_bs * pesoUnit).toFixed(2)
+                      );
+
+                      return (
+                        <button
+                          key={prod.id_producto}
+                          type="button"
+                          onClick={() => handleSeleccionarProductoAgregar(prod)}
+                          className="flex min-h-[56px] w-full items-start justify-between gap-3 rounded-xl border-2 border-slate-200 bg-white p-3 text-left transition hover:border-[#C8102E] hover:bg-red-50/30"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                                {prod.codigo_sku}
+                              </span>
+                              <span
+                                className={`rounded px-2 py-0.5 font-mono text-[10px] font-black uppercase ${badgeFormatoClass(
+                                  prod.formato
+                                )}`}
+                              >
+                                {prod.formato}
+                              </span>
+                              {esUnid && (
+                                <span className="inline-flex items-center gap-1 rounded border border-purple-300 bg-purple-50 px-1.5 py-0.5 font-mono text-[10px] font-black text-purple-900">
+                                  <Package className="h-3 w-3" />
+                                  UNIDAD ({formatKg(pesoUnit)} kg/paq.)
+                                </span>
+                              )}
+                            </div>
+                            <p className="break-words text-sm font-bold leading-snug text-slate-900">
+                              {prod.nombre_producto}
+                            </p>
+                          </div>
+
+                          <div className="shrink-0 text-right font-mono tabular-nums">
+                            <span className="block text-xs font-black text-slate-900">
+                              {esUnid
+                                ? `Bs. ${formatBs(precioPaq)} / paq.`
+                                : `Bs. ${formatBs(prod.precio_kilo_bs)} / kg`}
+                            </span>
+                            <span className="block text-[11px] font-semibold text-slate-500">
+                              Stock: {formatKg(prod.stock_fisico_kilos)} kg
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+                {errorModalAgregar && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border-2 border-[#C8102E] bg-red-50 p-3 text-xs font-bold text-red-950"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#C8102E]" />
+                    <span>{errorModalAgregar}</span>
+                  </div>
+                )}
+
+                <div className="rounded-xl border-2 border-slate-200 bg-slate-50 p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                          {productoAgregarSeleccionado.codigo_sku}
+                        </span>
+                        <span
+                          className={`rounded px-2 py-0.5 font-mono text-[10px] font-black uppercase ${badgeFormatoClass(
+                            productoAgregarSeleccionado.formato
+                          )}`}
+                        >
+                          {productoAgregarSeleccionado.formato}
+                        </span>
+                        {calculosAgregarModal.esUnidad && (
+                          <span className="inline-flex items-center gap-1 rounded border border-purple-300 bg-purple-100 px-2 py-0.5 font-mono text-[10px] font-black text-purple-900">
+                            <Package className="h-3 w-3" />
+                            1 paq. = {formatKg(calculosAgregarModal.pesoUnidadKg)} kg
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="text-base font-black text-slate-900">
+                        {productoAgregarSeleccionado.nombre_producto}
+                      </h4>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={guardandoNuevoItem}
+                      onClick={() => {
+                        setProductoAgregarSeleccionado(null);
+                        setErrorModalAgregar(null);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-extrabold text-slate-700 hover:bg-slate-100"
+                    >
+                      Cambiar
+                    </button>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600">
+                      <Lock className="h-3.5 w-3.5 text-slate-500" />
+                      Precio Catálogo (Solo lectura):
+                    </span>
+                    <div className="text-right font-mono tabular-nums">
+                      <span className="text-sm font-black text-slate-900">
+                        Bs. {formatBs(productoAgregarSeleccionado.precio_kilo_bs)}{' '}
+                        / kg
+                      </span>
+                      {calculosAgregarModal.esUnidad && (
+                        <span className="ml-2 text-xs font-bold text-purple-900">
+                          (Bs.{' '}
+                          {formatBs(
+                            productoAgregarSeleccionado.precio_kilo_bs *
+                              calculosAgregarModal.pesoUnidadKg
+                          )}{' '}
+                          / paq.)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {calculosAgregarModal.esUnidad && (
+                  <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModoIngresoAgregar('UNIDADES');
+                        setCantidadAgregarRaw('1');
+                      }}
+                      className={`flex-1 rounded-lg py-2 text-xs font-black transition ${
+                        modoIngresoAgregar === 'UNIDADES'
+                          ? 'bg-purple-700 text-white shadow-xs'
+                          : 'text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      Por Paquetes / Unid.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModoIngresoAgregar('KILOS');
+                        setCantidadAgregarRaw(
+                          calculosAgregarModal.kilosCalculados > 0
+                            ? calculosAgregarModal.kilosCalculados.toFixed(3)
+                            : ''
+                        );
+                      }}
+                      className={`flex-1 rounded-lg py-2 text-xs font-black transition ${
+                        modoIngresoAgregar === 'KILOS'
+                          ? 'bg-slate-900 text-[#FFCD00] shadow-xs'
+                          : 'text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      Por Kilos Directos (kg)
+                    </button>
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="cantidad-agregar-despacho"
+                    className="mb-1.5 block font-mono text-xs font-black uppercase text-slate-700"
+                  >
+                    {calculosAgregarModal.esUnidad &&
+                    modoIngresoAgregar === 'UNIDADES'
+                      ? `Cantidad en Paquetes (${Math.round(calculosAgregarModal.pesoUnidadKg * 1000)}g c/u)`
+                      : 'Peso Real a Despachar (kg)'}
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <div className="relative flex-1">
+                      <input
+                        id="cantidad-agregar-despacho"
+                        type="number"
+                        inputMode="decimal"
+                        step={
+                          calculosAgregarModal.esUnidad &&
+                          modoIngresoAgregar === 'UNIDADES'
+                            ? '1'
+                            : '0.001'
+                        }
+                        min="0"
+                        autoFocus
+                        value={cantidadAgregarRaw}
+                        onChange={(e) =>
+                          setCantidadAgregarRaw(
+                            sanitizeDecimalInput(e.target.value)
+                          )
+                        }
+                        placeholder="0"
+                        className="min-h-[54px] w-full rounded-xl border-2 border-slate-300 bg-white px-4 pr-14 text-right font-mono text-2xl font-black tabular-nums text-slate-950 focus:border-[#C8102E] focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/35"
+                      />
+                      <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-xs font-black text-slate-500">
+                        {calculosAgregarModal.esUnidad &&
+                        modoIngresoAgregar === 'UNIDADES'
+                          ? 'paq'
+                          : 'kg'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-right font-mono tabular-nums">
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">
+                        Equivalencia
+                      </span>
+                      <span className="text-sm font-black text-slate-900">
+                        {formatKg(calculosAgregarModal.kilosCalculados)} kg
+                      </span>
+                    </div>
+                  </div>
+
+                  {calculosAgregarModal.esUnidad &&
+                  modoIngresoAgregar === 'UNIDADES' ? (
+                    <div className="mt-2 grid grid-cols-4 gap-2">
+                      {[1, 2, 3, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setCantidadAgregarRaw(String(n))}
+                          className="min-h-[40px] rounded-lg border border-purple-300 bg-purple-50 font-mono text-xs font-black text-purple-900 hover:bg-purple-100"
+                        >
+                          {n} paq. ({(n * calculosAgregarModal.pesoUnidadKg).toFixed(3)} kg)
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mt-2 grid grid-cols-4 gap-2">
+                      {[0.5, 1, 2, 5].map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setCantidadAgregarRaw(k.toFixed(3))}
+                          className="min-h-[40px] rounded-lg border border-slate-300 bg-slate-50 font-mono text-xs font-black text-slate-800 hover:bg-slate-100"
+                        >
+                          {k.toFixed(1)} kg
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {perfilDespachador.autorizado_cortesias && (
+                  <label className="flex cursor-pointer items-center gap-3 rounded-xl border-2 border-amber-300 bg-amber-50/70 p-3 text-xs font-bold text-amber-950">
+                    <input
+                      type="checkbox"
+                      checked={agregarEsCortesia}
+                      onChange={(e) => setAgregarEsCortesia(e.target.checked)}
+                      className="h-5 w-5 rounded border-amber-400 text-[#C8102E] focus:ring-[#FFCD00]"
+                    />
+                    <span>
+                      Marcar este ítem como <strong>Cortesía (0.00 Bs)</strong>{' '}
+                      — sí descuenta de inventario físico.
+                    </span>
+                  </label>
+                )}
+
+                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-900 px-4 py-3 text-white font-mono tabular-nums">
+                  <div>
+                    <span className="block text-[10px] font-bold uppercase text-slate-400">
+                      Kilos Reales a Guardar
+                    </span>
+                    <span className="text-base font-black text-[#FFCD00]">
+                      {formatKg(calculosAgregarModal.kilosCalculados)} kg
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="block text-[10px] font-bold uppercase text-slate-400">
+                      Subtotal Línea
+                    </span>
+                    <span className="text-lg font-black">
+                      Bs. {formatBs(calculosAgregarModal.subtotalBs)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    disabled={guardandoNuevoItem}
+                    onClick={() => setModalAgregarProdAbierto(false)}
+                    className="min-h-[48px] rounded-xl border-2 border-slate-200 bg-white px-4 text-xs font-extrabold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      guardandoNuevoItem ||
+                      calculosAgregarModal.kilosCalculados <= 0
+                    }
+                    onClick={handleConfirmarAgregarProducto}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-b-4 border-red-950 bg-gradient-to-b from-[#C8102E] to-[#9E0B22] px-5 text-sm font-black uppercase text-white shadow-md transition hover:brightness-105 disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4 text-[#FFCD00]" strokeWidth={2.5} />
+                    <span>
+                      {guardandoNuevoItem
+                        ? 'Agregando...'
+                        : 'Agregar al Pedido'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

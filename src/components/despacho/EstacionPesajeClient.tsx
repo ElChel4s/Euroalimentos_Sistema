@@ -141,6 +141,10 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
     });
     return initial;
   });
+  // Borrador temporal del campo "Paquetes / Unidades" para productos UNIDAD
+  const [unidadesDraft, setUnidadesDraft] = useState<Record<number, string>>(
+    {}
+  );
 
   // Estado de líneas de cortesía / degustación (RF-08 / CU-D03)
   const [cortesias, setCortesias] = useState<LineaCortesia[]>([]);
@@ -212,9 +216,38 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
   const handleCambioPesoFacturado = (idDetalle: number, valor: string) => {
     const limpio = sanitizeDecimalInput(valor);
     setErrorBanner(null);
+    setUnidadesDraft((prev) => {
+      if (!(idDetalle in prev)) return prev;
+      const next = { ...prev };
+      delete next[idDetalle];
+      return next;
+    });
     setPesosReales((prev) => ({
       ...prev,
       [idDetalle]: limpio,
+    }));
+  };
+
+  const handleCambioUnidadesFacturado = (
+    idDetalle: number,
+    valor: string,
+    pesoUnidadKg: number
+  ) => {
+    const limpio = sanitizeDecimalInput(valor);
+    const num = parseFloat(limpio);
+    const kilosConvertidos =
+      !Number.isNaN(num) && num > 0 && pesoUnidadKg > 0
+        ? roundTo(num * pesoUnidadKg, 3).toFixed(3)
+        : '';
+
+    setErrorBanner(null);
+    setUnidadesDraft((prev) => ({
+      ...prev,
+      [idDetalle]: limpio,
+    }));
+    setPesosReales((prev) => ({
+      ...prev,
+      [idDetalle]: kilosConvertidos,
     }));
   };
 
@@ -224,6 +257,12 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
     kilosBaseSiVacio = 0
   ) => {
     setErrorBanner(null);
+    setUnidadesDraft((prev) => {
+      if (!(idDetalle in prev)) return prev;
+      const next = { ...prev };
+      delete next[idDetalle];
+      return next;
+    });
     setPesosReales((prev) => {
       const actualStr = prev[idDetalle] ?? '';
       const actualNum =
@@ -236,8 +275,41 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
     });
   };
 
+  const handleAjustarUnidades = (
+    idDetalle: number,
+    deltaUnid: number,
+    pesoUnidadKg: number
+  ) => {
+    if (pesoUnidadKg <= 0) return;
+    setErrorBanner(null);
+    setUnidadesDraft((prev) => {
+      if (!(idDetalle in prev)) return prev;
+      const next = { ...prev };
+      delete next[idDetalle];
+      return next;
+    });
+    setPesosReales((prev) => {
+      const actualStr = prev[idDetalle] ?? '';
+      const actualKg = actualStr === '' ? 0 : parseFloat(actualStr) || 0;
+      const nuevoValor = Math.max(
+        0,
+        roundTo(actualKg + deltaUnid * pesoUnidadKg, 3)
+      );
+      return {
+        ...prev,
+        [idDetalle]: nuevoValor > 0 ? nuevoValor.toFixed(3) : '',
+      };
+    });
+  };
+
   const handleCopiarEstimado = (idDetalle: number, kilosEstimados: number) => {
     setErrorBanner(null);
+    setUnidadesDraft((prev) => {
+      if (!(idDetalle in prev)) return prev;
+      const next = { ...prev };
+      delete next[idDetalle];
+      return next;
+    });
     setPesosReales((prev) => ({
       ...prev,
       [idDetalle]: kilosEstimados.toFixed(3),
@@ -246,6 +318,7 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
 
   const handleCopiarTodosEstimados = () => {
     setErrorBanner(null);
+    setUnidadesDraft({});
     const nuevoMapa: Record<number, string> = {};
     pedido.detalle_pedidos.forEach((item) => {
       nuevoMapa[item.id_detalle] = item.kilos_estimados.toFixed(3);
@@ -300,6 +373,30 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
       prev.map((c) =>
         c.id_temp === idTemp ? { ...c, kilos_reales: limpio } : c
       )
+    );
+  };
+
+  const handleAjustarCortesiaUnidades = (
+    idTemp: string,
+    deltaUnid: number,
+    pesoUnidadKg: number
+  ) => {
+    if (pesoUnidadKg <= 0) return;
+    setErrorBanner(null);
+    setCortesias((prev) =>
+      prev.map((c) => {
+        if (c.id_temp !== idTemp) return c;
+        const actualKg =
+          c.kilos_reales === '' ? 0 : parseFloat(c.kilos_reales) || 0;
+        const nuevoKg = Math.max(
+          0,
+          roundTo(actualKg + deltaUnid * pesoUnidadKg, 3)
+        );
+        return {
+          ...c,
+          kilos_reales: nuevoKg > 0 ? nuevoKg.toFixed(3) : '',
+        };
+      })
     );
   };
 
@@ -927,6 +1024,36 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                     )?.stock_fisico_kilos ??
                     item.producto.stock_fisico_kilos;
                   const superaStock = consumoTotalSku > stockProducto;
+                  const esPorUnidadItem =
+                    String(
+                      item.producto.unidad_medida ?? 'KILO'
+                    ).toUpperCase() === 'UNIDAD' &&
+                    item.producto.peso_unidad_kilos > 0;
+                  const pesoUnidadKgItem = esPorUnidadItem
+                    ? item.producto.peso_unidad_kilos
+                    : 1;
+                  const unidadesEstimadasItem = esPorUnidadItem
+                    ? item.kilos_estimados / pesoUnidadKgItem
+                    : 0;
+                  const unidadesEstimadasLabel = Number.isInteger(
+                    Math.round(unidadesEstimadasItem * 10) / 10
+                  )
+                    ? `${Math.round(unidadesEstimadasItem)} unid.`
+                    : `${unidadesEstimadasItem.toFixed(1)} unid.`;
+                  const unidadesInputValue =
+                    unidadesDraft[item.id_detalle] !== undefined
+                      ? unidadesDraft[item.id_detalle]
+                      : item.valido && esPorUnidadItem
+                        ? (() => {
+                            const u = roundTo(
+                              item.kilosEfectivos / pesoUnidadKgItem,
+                              2
+                            );
+                            return Number.isInteger(u)
+                              ? String(u)
+                              : u.toFixed(2);
+                          })()
+                        : '';
 
                   return (
                     <div
@@ -1063,7 +1190,9 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                           >
                             <Copy className="h-3.5 w-3.5" strokeWidth={2.2} />
                             <span>
-                              Copiar Est. ({formatKg(item.kilos_estimados)} kg)
+                              {esPorUnidadItem
+                                ? `Copiar Est. (${unidadesEstimadasLabel} · ${formatKg(item.kilos_estimados)} kg)`
+                                : `Copiar Est. (${formatKg(item.kilos_estimados)} kg)`}
                             </span>
                           </button>
 
@@ -1082,96 +1211,245 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                         </div>
                       </div>
 
-                      {/* Bloque derecho: Input Gancho + Botones de ajuste + Subtotal */}
-                      <div className="w-full shrink-0 space-y-2.5 md:w-[320px] lg:w-[340px]">
-                        <div className="flex items-center gap-2">
-                          <div className="relative min-w-0 flex-1">
-                            <input
-                              ref={(el) => {
-                                inputRefs.current[idx] = el;
-                              }}
-                              type="number"
-                              inputMode="decimal"
-                              step="0.001"
-                              min="0"
-                              placeholder="0.000"
-                              aria-label={`Kilos reales para ${item.producto.nombre_producto}`}
-                              value={item.rawStr}
-                              onFocus={(e) => e.target.select()}
-                              onChange={(e) =>
-                                handleCambioPesoFacturado(
-                                  item.id_detalle,
-                                  e.target.value
-                                )
-                              }
-                              onKeyDown={(e) => handleKeyDownEnter(e, idx)}
-                              className={`min-h-[52px] w-full rounded-xl border-2 px-3 pr-9 text-right font-mono text-xl font-black tabular-nums shadow-inner transition focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/40 ${
-                                item.valido
-                                  ? 'border-emerald-500/70 bg-emerald-50/25 text-slate-950 focus:border-[#C8102E]'
-                                  : 'border-amber-400 bg-amber-50/60 text-slate-900 focus:border-[#C8102E]'
-                              }`}
-                            />
-                            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs font-extrabold text-slate-400">
-                              kg
-                            </span>
+                      {/* Bloque derecho: Input Gancho / Paquetes + Botones de ajuste + Subtotal */}
+                      <div className="w-full shrink-0 space-y-2.5 md:w-[340px] lg:w-[360px]">
+                        {esPorUnidadItem ? (
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-2">
+                              <div className="relative min-w-0 flex-1">
+                                <label
+                                  htmlFor={`unid-${item.id_detalle}`}
+                                  className="mb-1 block font-mono text-[10px] font-black uppercase text-purple-900"
+                                >
+                                  Paquetes / Unid. ({Math.round(pesoUnidadKgItem * 1000)}g)
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    id={`unid-${item.id_detalle}`}
+                                    ref={(el) => {
+                                      inputRefs.current[idx] = el;
+                                    }}
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="1"
+                                    min="0"
+                                    placeholder="0"
+                                    aria-label={`Paquetes o unidades reales para ${item.producto.nombre_producto}`}
+                                    value={unidadesInputValue}
+                                    onFocus={(e) => e.target.select()}
+                                    onChange={(e) =>
+                                      handleCambioUnidadesFacturado(
+                                        item.id_detalle,
+                                        e.target.value,
+                                        pesoUnidadKgItem
+                                      )
+                                    }
+                                    onKeyDown={(e) => handleKeyDownEnter(e, idx)}
+                                    className={`min-h-[52px] w-full rounded-xl border-2 px-3 pr-12 text-right font-mono text-xl font-black tabular-nums shadow-inner transition focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/40 ${
+                                      item.valido
+                                        ? 'border-purple-500/80 bg-purple-50/35 text-slate-950 focus:border-[#C8102E]'
+                                        : 'border-amber-400 bg-amber-50/60 text-slate-900 focus:border-[#C8102E]'
+                                    }`}
+                                  />
+                                  <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[11px] font-black text-purple-700">
+                                    unid
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="w-[116px] shrink-0">
+                                <label
+                                  htmlFor={`kg-real-${item.id_detalle}`}
+                                  className="mb-1 block font-mono text-[10px] font-bold uppercase text-slate-500"
+                                >
+                                  Kilos Kardex
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    id={`kg-real-${item.id_detalle}`}
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="0.001"
+                                    min="0"
+                                    placeholder="0.000"
+                                    aria-label={`Kilos reales para ${item.producto.nombre_producto}`}
+                                    value={item.rawStr}
+                                    onFocus={(e) => e.target.select()}
+                                    onChange={(e) =>
+                                      handleCambioPesoFacturado(
+                                        item.id_detalle,
+                                        e.target.value
+                                      )
+                                    }
+                                    className={`min-h-[52px] w-full rounded-xl border-2 px-2 pr-7 text-right font-mono text-sm font-black tabular-nums shadow-inner transition focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/40 ${
+                                      item.valido
+                                        ? 'border-emerald-500/70 bg-emerald-50/25 text-slate-950 focus:border-[#C8102E]'
+                                        : 'border-amber-400 bg-amber-50/60 text-slate-900 focus:border-[#C8102E]'
+                                    }`}
+                                  />
+                                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] font-extrabold text-slate-500">
+                                    kg
+                                  </span>
+                                </div>
+                              </div>
+
+                              {item.rawStr !== '' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCambioPesoFacturado(
+                                      item.id_detalle,
+                                      ''
+                                    )
+                                  }
+                                  className="mt-5 flex h-[52px] w-[42px] shrink-0 items-center justify-center rounded-xl border-2 border-slate-200 bg-white text-slate-400 transition hover:border-red-300 hover:bg-red-50 hover:text-[#C8102E]"
+                                  title="Limpiar peso"
+                                >
+                                  <RotateCcw className="h-4 w-4" />
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5">
+                              <span className="font-mono text-[11px] font-bold text-slate-600">
+                                {item.valido
+                                  ? `${unidadesInputValue || '0'} unid. = ${formatKg(item.kilosEfectivos)} kg reales`
+                                  : `1 unid. = ${formatKg(pesoUnidadKgItem)} kg`}
+                              </span>
+                              <span
+                                className={`font-mono text-base font-black tabular-nums ${
+                                  item.valido ? 'text-slate-900' : 'text-slate-400'
+                                }`}
+                              >
+                                Bs. {formatBs(item.subtotalBs)}
+                              </span>
+                            </div>
+
+                            {/* Botones rápidos de paquetes/unidades */}
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                { label: '-1 unid', delta: -1, neg: true },
+                                { label: '+1 unid', delta: 1, neg: false },
+                                { label: '+2 unid', delta: 2, neg: false },
+                                { label: '+5 unid', delta: 5, neg: false },
+                                { label: '+10 unid', delta: 10, neg: false },
+                              ].map((btn) => (
+                                <button
+                                  key={btn.label}
+                                  type="button"
+                                  onClick={() =>
+                                    handleAjustarUnidades(
+                                      item.id_detalle,
+                                      btn.delta,
+                                      pesoUnidadKgItem
+                                    )
+                                  }
+                                  className={`min-h-[38px] flex-1 rounded-lg border px-2.5 py-2 font-mono text-xs font-bold whitespace-nowrap transition active:scale-95 ${
+                                    btn.neg
+                                      ? 'border-red-200 bg-red-50/80 text-[#C8102E] hover:bg-red-100'
+                                      : 'border-purple-300 bg-purple-50/80 text-purple-900 hover:bg-purple-100'
+                                  }`}
+                                >
+                                  {btn.label}
+                                </button>
+                              ))}
+                            </div>
                           </div>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-2">
+                              <div className="relative min-w-0 flex-1">
+                                <input
+                                  ref={(el) => {
+                                    inputRefs.current[idx] = el;
+                                  }}
+                                  type="number"
+                                  inputMode="decimal"
+                                  step="0.001"
+                                  min="0"
+                                  placeholder="0.000"
+                                  aria-label={`Kilos reales para ${item.producto.nombre_producto}`}
+                                  value={item.rawStr}
+                                  onFocus={(e) => e.target.select()}
+                                  onChange={(e) =>
+                                    handleCambioPesoFacturado(
+                                      item.id_detalle,
+                                      e.target.value
+                                    )
+                                  }
+                                  onKeyDown={(e) => handleKeyDownEnter(e, idx)}
+                                  className={`min-h-[52px] w-full rounded-xl border-2 px-3 pr-9 text-right font-mono text-xl font-black tabular-nums shadow-inner transition focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/40 ${
+                                    item.valido
+                                      ? 'border-emerald-500/70 bg-emerald-50/25 text-slate-950 focus:border-[#C8102E]'
+                                      : 'border-amber-400 bg-amber-50/60 text-slate-900 focus:border-[#C8102E]'
+                                  }`}
+                                />
+                                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs font-extrabold text-slate-400">
+                                  kg
+                                </span>
+                              </div>
 
-                          {item.rawStr !== '' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCambioPesoFacturado(item.id_detalle, '')
-                              }
-                              className="flex h-[52px] w-[46px] shrink-0 items-center justify-center rounded-xl border-2 border-slate-200 bg-white text-slate-400 transition hover:border-red-300 hover:bg-red-50 hover:text-[#C8102E]"
-                              title="Limpiar peso"
-                            >
-                              <RotateCcw className="h-4 w-4" />
-                            </button>
-                          )}
+                              {item.rawStr !== '' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCambioPesoFacturado(
+                                      item.id_detalle,
+                                      ''
+                                    )
+                                  }
+                                  className="flex h-[52px] w-[46px] shrink-0 items-center justify-center rounded-xl border-2 border-slate-200 bg-white text-slate-400 transition hover:border-red-300 hover:bg-red-50 hover:text-[#C8102E]"
+                                  title="Limpiar peso"
+                                >
+                                  <RotateCcw className="h-4 w-4" />
+                                </button>
+                              )}
 
-                          <div className="min-w-[92px] shrink-0 text-right">
-                            <span className="block font-mono text-[10px] font-bold uppercase text-slate-400">
-                              Subtotal
-                            </span>
-                            <span
-                              className={`font-mono text-base font-black tabular-nums ${
-                                item.valido ? 'text-slate-900' : 'text-slate-400'
-                              }`}
-                            >
-                              Bs. {formatBs(item.subtotalBs)}
-                            </span>
-                          </div>
-                        </div>
+                              <div className="min-w-[92px] shrink-0 text-right">
+                                <span className="block font-mono text-[10px] font-bold uppercase text-slate-400">
+                                  Subtotal
+                                </span>
+                                <span
+                                  className={`font-mono text-base font-black tabular-nums ${
+                                    item.valido ? 'text-slate-900' : 'text-slate-400'
+                                  }`}
+                                >
+                                  Bs. {formatBs(item.subtotalBs)}
+                                </span>
+                              </div>
+                            </div>
 
-                        {/* Botones rápidos de gramos con flex-wrap para evitar recorte en 360px-390px */}
-                        <div className="flex flex-wrap gap-1.5">
-                          {[
-                            { label: '-100g', delta: -0.1, neg: true },
-                            { label: '-50g', delta: -0.05, neg: true },
-                            { label: '+50g', delta: 0.05, neg: false },
-                            { label: '+100g', delta: 0.1, neg: false },
-                            { label: '+500g', delta: 0.5, neg: false },
-                          ].map((btn) => (
-                            <button
-                              key={btn.label}
-                              type="button"
-                              onClick={() =>
-                                handleAjustarGramos(
-                                  item.id_detalle,
-                                  btn.delta,
-                                  item.kilos_estimados
-                                )
-                              }
-                              className={`min-h-[38px] flex-1 rounded-lg border px-2.5 py-2 font-mono text-xs font-bold whitespace-nowrap transition active:scale-95 ${
-                                btn.neg
-                                  ? 'border-red-200 bg-red-50/80 text-[#C8102E] hover:bg-red-100'
-                                  : 'border-emerald-300 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-100'
-                              }`}
-                            >
-                              {btn.label}
-                            </button>
-                          ))}
-                        </div>
+                            {/* Botones rápidos de gramos con flex-wrap para evitar recorte en 360px-390px */}
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                { label: '-100g', delta: -0.1, neg: true },
+                                { label: '-50g', delta: -0.05, neg: true },
+                                { label: '+50g', delta: 0.05, neg: false },
+                                { label: '+100g', delta: 0.1, neg: false },
+                                { label: '+500g', delta: 0.5, neg: false },
+                              ].map((btn) => (
+                                <button
+                                  key={btn.label}
+                                  type="button"
+                                  onClick={() =>
+                                    handleAjustarGramos(
+                                      item.id_detalle,
+                                      btn.delta,
+                                      item.kilos_estimados
+                                    )
+                                  }
+                                  className={`min-h-[38px] flex-1 rounded-lg border px-2.5 py-2 font-mono text-xs font-bold whitespace-nowrap transition active:scale-95 ${
+                                    btn.neg
+                                      ? 'border-red-200 bg-red-50/80 text-[#C8102E] hover:bg-red-100'
+                                      : 'border-emerald-300 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  {btn.label}
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
 
                         <div className="flex items-center justify-between gap-2">
                           {String(
@@ -1405,59 +1683,97 @@ export const EstacionPesajeClient: React.FC<EstacionPesajeClientProps> = ({
                             )}
                           </div>
 
-                          <div className="flex flex-wrap items-end justify-end gap-3 shrink-0">
-                            <div className="w-40 sm:w-44">
-                              <label className="mb-1 block font-mono text-[10px] font-bold uppercase text-slate-500">
-                                Peso Gancho (Kg)
-                              </label>
-                              <div className="relative">
-                                <input
-                                  ref={(el) => {
-                                    inputRefs.current[inputRefIndex] = el;
-                                  }}
-                                  type="number"
-                                  inputMode="decimal"
-                                  step="0.001"
-                                  min="0"
-                                  placeholder="0.000"
-                                  value={cort.kilos_reales}
-                                  onFocus={(e) => e.target.select()}
-                                  onChange={(e) =>
-                                    handleActualizarCortesiaKilos(
-                                      cort.id_temp,
-                                      e.target.value
-                                    )
-                                  }
-                                  onKeyDown={(e) =>
-                                    handleKeyDownEnter(e, inputRefIndex)
-                                  }
-                                  className="min-h-[48px] w-full rounded-xl border-2 border-amber-400 bg-amber-50/40 px-3 pr-9 text-right font-mono text-lg font-bold tabular-nums text-slate-950 focus:border-[#C8102E] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/35"
-                                />
-                                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-slate-500">
-                                  kg
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            <div className="flex flex-wrap items-end justify-end gap-3">
+                              <div className="w-40 sm:w-44">
+                                <label className="mb-1 block font-mono text-[10px] font-bold uppercase text-slate-500">
+                                  Peso Gancho (Kg)
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    ref={(el) => {
+                                      inputRefs.current[inputRefIndex] = el;
+                                    }}
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="0.001"
+                                    min="0"
+                                    placeholder="0.000"
+                                    value={cort.kilos_reales}
+                                    onFocus={(e) => e.target.select()}
+                                    onChange={(e) =>
+                                      handleActualizarCortesiaKilos(
+                                        cort.id_temp,
+                                        e.target.value
+                                      )
+                                    }
+                                    onKeyDown={(e) =>
+                                      handleKeyDownEnter(e, inputRefIndex)
+                                    }
+                                    className="min-h-[48px] w-full rounded-xl border-2 border-amber-400 bg-amber-50/40 px-3 pr-9 text-right font-mono text-lg font-bold tabular-nums text-slate-950 focus:border-[#C8102E] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#FFCD00]/35"
+                                  />
+                                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-slate-500">
+                                    kg
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="min-w-[78px] text-right">
+                                <span className="block font-mono text-[10px] font-bold uppercase text-emerald-700">
+                                  Subtotal
+                                </span>
+                                <span className="font-mono text-sm font-black tabular-nums text-emerald-800">
+                                  Bs. 0.00
                                 </span>
                               </div>
-                            </div>
 
-                            <div className="min-w-[78px] text-right">
-                              <span className="block font-mono text-[10px] font-bold uppercase text-emerald-700">
-                                Subtotal
-                              </span>
-                              <span className="font-mono text-sm font-black tabular-nums text-emerald-800">
-                                Bs. 0.00
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleEliminarCortesia(cort.id_temp)
+                                }
+                                className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-500 transition hover:border-red-300 hover:bg-red-50 hover:text-[#C8102E]"
+                                title="Quitar línea de cortesía"
+                              >
+                                <Trash2 className="h-5 w-5" strokeWidth={2.2} />
+                              </button>
                             </div>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleEliminarCortesia(cort.id_temp)
-                              }
-                              className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-500 transition hover:border-red-300 hover:bg-red-50 hover:text-[#C8102E]"
-                              title="Quitar línea de cortesía"
-                            >
-                              <Trash2 className="h-5 w-5" strokeWidth={2.2} />
-                            </button>
+                            {cort.producto &&
+                              String(
+                                cort.producto.unidad_medida ?? 'KILO'
+                              ).toUpperCase() === 'UNIDAD' &&
+                              cort.producto.peso_unidad_kilos > 0 && (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleAjustarCortesiaUnidades(
+                                        cort.id_temp,
+                                        1,
+                                        cort.producto!.peso_unidad_kilos
+                                      )
+                                    }
+                                    className="rounded-lg border border-purple-300 bg-purple-50 px-2 py-1 font-mono text-[11px] font-bold text-purple-900 hover:bg-purple-100"
+                                  >
+                                    +1 unid. (
+                                    {formatKg(cort.producto.peso_unidad_kilos)}{' '}
+                                    kg)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleAjustarCortesiaUnidades(
+                                        cort.id_temp,
+                                        2,
+                                        cort.producto!.peso_unidad_kilos
+                                      )
+                                    }
+                                    className="rounded-lg border border-purple-300 bg-purple-50 px-2 py-1 font-mono text-[11px] font-bold text-purple-900 hover:bg-purple-100"
+                                  >
+                                    +2 unid.
+                                  </button>
+                                </div>
+                              )}
                           </div>
                         </div>
                       );

@@ -1268,7 +1268,10 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                               <div className="flex flex-wrap items-center gap-2">
                                 {esUnidad ? (
                                   <span className="whitespace-nowrap font-mono text-sm font-extrabold tabular-nums text-slate-900">
-                                    {formatearBs(precioPorUnidad)} / unid.
+                                    {formatearBs(precioPorUnidad)} / unid.{' '}
+                                    <span className="text-xs font-bold text-slate-500">
+                                      ({formatearBs(producto.precio_kilo_bs)}/kg)
+                                    </span>
                                   </span>
                                 ) : (
                                   <span className="whitespace-nowrap font-mono text-sm font-extrabold tabular-nums text-slate-900">
@@ -1347,8 +1350,9 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
 
                             {esUnidad && (
                               <p className="font-mono text-xs font-bold tabular-nums text-purple-900">
-                                Equivale a{' '}
-                                {(cantidadIngresada * pesoUnidad).toFixed(3)} kg
+                                {cantidadIngresada > 0
+                                  ? `${cantidadIngresada} unid. = ${(cantidadIngresada * pesoUnidad).toFixed(3)} kg`
+                                  : `1 unid. = ${pesoUnidad.toFixed(3)} kg`}
                               </p>
                             )}
 

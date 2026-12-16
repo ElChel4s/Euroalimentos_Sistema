@@ -13,6 +13,7 @@ import {
   createSupabaseAdminClient,
   hasSupabaseAdminEnv,
 } from '@/lib/supabase/admin';
+import { completarProductosClientesZonasPedidos } from '@/lib/supabase/pedido-relations';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoPedidoEnum,
@@ -36,6 +37,7 @@ interface ClienteRelationRaw {
   id_cliente: number;
   codigo_cliente_sac: string;
   nombre_comercial: string;
+  id_zona?: number | null;
   nit_ci: string | null;
   telefono: string | null;
   zonas_mercado: ZonaRelationRaw | ZonaRelationRaw[] | null;
@@ -98,6 +100,7 @@ interface PedidoTicketRowRaw {
   es_pedido_cortesia_pura: boolean;
   observaciones: string | null;
   registrado_por_nombre: string | null;
+  id_cliente?: number | null;
   id_vendedor: number | null;
   fecha_preventa: string;
   fecha_despacho: string | null;
@@ -164,6 +167,7 @@ async function ImprimirTicketContent({
       es_pedido_cortesia_pura,
       observaciones,
       registrado_por_nombre,
+      id_cliente,
       id_vendedor,
       fecha_preventa,
       fecha_despacho,
@@ -171,6 +175,7 @@ async function ImprimirTicketContent({
         id_cliente,
         codigo_cliente_sac,
         nombre_comercial,
+        id_zona,
         nit_ci,
         telefono,
         zonas_mercado (
@@ -260,8 +265,12 @@ async function ImprimirTicketContent({
     );
   }
 
-  const [row] = await completarVendedoresFaltantes(
-    [data as unknown as PedidoTicketRowRaw],
+  const [row] = await completarProductosClientesZonasPedidos(
+    await completarVendedoresFaltantes(
+      [data as unknown as PedidoTicketRowRaw],
+      dbClient,
+      supabase
+    ),
     dbClient,
     supabase
   );

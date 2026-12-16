@@ -15,6 +15,7 @@ import {
   createSupabaseAdminClient,
   hasSupabaseAdminEnv,
 } from '@/lib/supabase/admin';
+import { completarProductosClientesZonasPedidos } from '@/lib/supabase/pedido-relations';
 import { createClient } from '@/lib/supabase/server';
 
 async function DespachoContent() {
@@ -40,8 +41,12 @@ async function DespachoContent() {
       .order('nombre_producto', { ascending: true }),
   ]);
 
-  const rawPedidos = await completarVendedoresFaltantes(
-    (pedidosRes.data ?? []) as unknown as PedidoDespachoRowRaw[],
+  const rawPedidos = await completarProductosClientesZonasPedidos(
+    await completarVendedoresFaltantes(
+      (pedidosRes.data ?? []) as unknown as PedidoDespachoRowRaw[],
+      dbClient,
+      supabase
+    ),
     dbClient,
     supabase
   );

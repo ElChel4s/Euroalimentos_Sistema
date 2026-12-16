@@ -12,6 +12,7 @@ import {
   createSupabaseAdminClient,
   hasSupabaseAdminEnv,
 } from '@/lib/supabase/admin';
+import { completarProductosClientesZonasPedidos } from '@/lib/supabase/pedido-relations';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoCobro,
@@ -31,6 +32,8 @@ interface ClienteRelRaw {
   id_cliente: number;
   codigo_cliente_sac: string;
   nombre_comercial: string;
+  id_zona?: number | null;
+  localidad?: string | null;
   zonas_mercado: ZonaRelRaw | ZonaRelRaw[] | null;
 }
 
@@ -71,6 +74,7 @@ interface PedidoAdminRowRaw {
   id_pedido: number;
   nro_nota_venta: number | null;
   nro_documento_sac: number | null;
+  id_cliente: number;
   estado: EstadoPedidoEnum;
   tipo_venta: TipoVenta | null;
   plazo_dias: number | null;
@@ -124,6 +128,7 @@ async function AdminHistorialContent() {
       id_pedido,
       nro_nota_venta,
       nro_documento_sac,
+      id_cliente,
       estado,
       tipo_venta,
       plazo_dias,
@@ -144,6 +149,8 @@ async function AdminHistorialContent() {
         id_cliente,
         codigo_cliente_sac,
         nombre_comercial,
+        id_zona,
+        localidad,
         zonas_mercado (
           id_zona,
           nombre_zona
@@ -207,7 +214,11 @@ async function AdminHistorialContent() {
     );
   }
 
-  const rows = (data ?? []) as unknown as PedidoAdminRowRaw[];
+  const rows = await completarProductosClientesZonasPedidos(
+    (data ?? []) as unknown as PedidoAdminRowRaw[],
+    dbClient,
+    supabase
+  );
 
   const usuarioIds = Array.from(
     new Set([
@@ -327,8 +338,11 @@ async function AdminHistorialContent() {
         codigo_cliente_sac: clienteRel?.codigo_cliente_sac ?? 'S/C',
         nombre_comercial: clienteRel?.nombre_comercial ?? 'Cliente sin nombre',
         zona: {
-          id_zona: zonaRel?.id_zona ?? 0,
-          nombre_zona: zonaRel?.nombre_zona ?? 'Sin zona',
+          id_zona: zonaRel?.id_zona ?? clienteRel?.id_zona ?? 0,
+          nombre_zona:
+            zonaRel?.nombre_zona?.trim() ||
+            clienteRel?.localidad?.trim() ||
+            'Sin zona',
         },
       },
       vendedor: {

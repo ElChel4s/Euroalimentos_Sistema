@@ -6,6 +6,11 @@ import {
   type PedidoVendedorItem,
 } from '@/components/vendedor/MisPedidosList';
 import { requireRolesUsuario } from '@/lib/auth/session';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
+import { completarProductosClientesZonasPedidos } from '@/lib/supabase/pedido-relations';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoPedidoEnum,
@@ -23,6 +28,8 @@ interface ClienteRelationRaw {
   id_cliente: number;
   codigo_cliente_sac: string;
   nombre_comercial: string;
+  id_zona?: number | null;
+  localidad?: string | null;
   zonas_mercado: ZonaRelationRaw | ZonaRelationRaw[] | null;
 }
 
@@ -37,6 +44,7 @@ interface ProductoRelationRaw {
 
 interface DetallePedidoRowRaw {
   id_detalle: number;
+  id_producto: number;
   kilos_estimados: number;
   kilos_reales: number | null;
   es_cortesia: boolean;
@@ -49,6 +57,7 @@ interface PedidoRowRaw {
   id_pedido: number;
   nro_nota_venta: number | null;
   nro_documento_sac: number | null;
+  id_cliente: number;
   estado: EstadoPedidoEnum;
   tipo_venta: TipoVenta;
   plazo_dias: number;
@@ -83,15 +92,19 @@ async function MisPedidosContent() {
   const usuario = await requireRolesUsuario(['VENDEDOR', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
 
   // RF-05: Filtrado estricto por vendedor autenticado y sin consultar campos de stock
-  const { data, error } = await supabase
+  const { data, error } = await dbClient
     .from('pedidos')
     .select(
       `
       id_pedido,
       nro_nota_venta,
       nro_documento_sac,
+      id_cliente,
       estado,
       tipo_venta,
       plazo_dias,
@@ -103,6 +116,8 @@ async function MisPedidosContent() {
         id_cliente,
         codigo_cliente_sac,
         nombre_comercial,
+        id_zona,
+        localidad,
         zonas_mercado (
           id_zona,
           nombre_zona
@@ -110,6 +125,7 @@ async function MisPedidosContent() {
       ),
       detalle_pedidos (
         id_detalle,
+        id_producto,
         kilos_estimados,
         kilos_reales,
         es_cortesia,
@@ -132,9 +148,13 @@ async function MisPedidosContent() {
 
   const fechaHoy = toBoliviaDateYmd(new Date());
 
-  const pedidos: PedidoVendedorItem[] = (
-    (data ?? []) as unknown as PedidoRowRaw[]
-  ).map((row) => {
+  const rowsResueltos = await completarProductosClientesZonasPedidos(
+    (data ?? []) as unknown as PedidoRowRaw[],
+    dbClient,
+    supabase
+  );
+
+  const pedidos: PedidoVendedorItem[] = rowsResueltos.map((row) => {
     const clienteRel = normalizeRelation(row.clientes);
     const zonaRel = normalizeRelation(clienteRel?.zonas_mercado);
 
@@ -200,7 +220,10 @@ async function MisPedidosContent() {
           `CLI-${clienteRel?.id_cliente ?? row.id_pedido}`,
         nombre_comercial:
           clienteRel?.nombre_comercial ?? `Cliente de pedido #${row.id_pedido}`,
-        zona: zonaRel?.nombre_zona ?? 'Sin zona asignada',
+        zona:
+          zonaRel?.nombre_zona?.trim() ||
+          clienteRel?.localidad?.trim() ||
+          'Sin zona asignada',
       },
       detalle_pedidos: detalles,
     };

@@ -18,6 +18,7 @@ import {
   createSupabaseAdminClient,
   hasSupabaseAdminEnv,
 } from '@/lib/supabase/admin';
+import { completarProductosClientesZonasPedidos } from '@/lib/supabase/pedido-relations';
 import { createClient } from '@/lib/supabase/server';
 
 interface DespachoPedidoPageProps {
@@ -111,8 +112,12 @@ async function EstacionPesajeContent({ idParam }: { idParam: string }) {
     );
   }
 
-  const [pedidoRaw] = await completarVendedoresFaltantes(
-    [pedidoRes.data as unknown as PedidoDespachoRowRaw],
+  const [pedidoRaw] = await completarProductosClientesZonasPedidos(
+    await completarVendedoresFaltantes(
+      [pedidoRes.data as unknown as PedidoDespachoRowRaw],
+      dbClient,
+      supabase
+    ),
     dbClient,
     supabase
   );

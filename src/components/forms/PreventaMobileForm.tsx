@@ -1207,7 +1207,7 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                               {esUnidad && (
                                 <span className="inline-flex items-center gap-1 rounded bg-purple-100 px-1.5 py-0.5 font-mono text-[10px] font-black text-purple-950">
                                   <Package className="h-3 w-3" />
-                                  PAQ. {Math.round(pesoUnidad * 1000)}g (
+                                  UNIDAD · PAQ. {Math.round(pesoUnidad * 1000)}g (
                                   {pesoUnidad.toFixed(3)} kg)
                                 </span>
                               )}
@@ -1447,10 +1447,28 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                       {lineasActivas.map((linea) => (
                         <li
                           key={linea.id_producto}
-                          className="flex items-center justify-between gap-2 py-2 text-xs"
+                          className="flex items-start justify-between gap-2 py-2 text-xs"
                         >
-                          <div className="min-w-0">
-                            <p className="truncate font-black text-slate-900">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-700">
+                                {linea.codigo_sku}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-black uppercase ${linea.formato === 'VACIO'
+                                  ? 'bg-sky-100 text-sky-900'
+                                  : 'bg-amber-100 text-amber-900'
+                                  }`}
+                              >
+                                {linea.formato}
+                              </span>
+                              {linea.es_por_unidad && (
+                                <span className="rounded bg-purple-100 px-1.5 py-0.5 font-mono text-[9px] font-black text-purple-950">
+                                  UNIDAD
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-black leading-snug text-slate-900">
                               {linea.nombre_producto}
                             </p>
                             {linea.requiere_produccion && (
@@ -1617,10 +1635,28 @@ export const PreventaMobileForm: React.FC<PreventaMobileFormProps> = ({
                       {lineasActivas.map((linea) => (
                         <li
                           key={linea.id_producto}
-                          className="flex items-center justify-between gap-2 py-2"
+                          className="flex items-start justify-between gap-2 py-2"
                         >
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-black text-slate-900">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-700">
+                                {linea.codigo_sku}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-black uppercase ${linea.formato === 'VACIO'
+                                  ? 'bg-sky-100 text-sky-900'
+                                  : 'bg-amber-100 text-amber-900'
+                                  }`}
+                              >
+                                {linea.formato}
+                              </span>
+                              {linea.es_por_unidad && (
+                                <span className="rounded bg-purple-100 px-1.5 py-0.5 font-mono text-[9px] font-black text-purple-950">
+                                  UNIDAD
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs font-black leading-snug text-slate-900">
                               {linea.nombre_producto}
                             </p>
                             <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-600">

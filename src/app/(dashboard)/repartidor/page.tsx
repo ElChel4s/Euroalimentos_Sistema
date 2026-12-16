@@ -10,7 +10,11 @@ import {
 } from '@/components/repartidor/RepartidorRutaClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
 import { requireRolesUsuario } from '@/lib/auth/session';
-import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
+import { completarProductosClientesZonasPedidos } from '@/lib/supabase/pedido-relations';
 import { createClient } from '@/lib/supabase/server';
 import type {
   EstadoCobro,
@@ -28,6 +32,7 @@ interface ClienteRelRaw {
   id_cliente: number;
   codigo_cliente_sac: string;
   nombre_comercial: string;
+  id_zona?: number | null;
   direccion: string | null;
   telefono: string | null;
   localidad: string | null;
@@ -63,6 +68,7 @@ interface PedidoRepartoRowRaw {
   id_pedido: number;
   nro_nota_venta: number | null;
   nro_documento_sac: number | null;
+  id_cliente?: number | null;
   fecha_preventa: string;
   fecha_despacho: string | null;
   fecha_entrega: string | null;
@@ -90,7 +96,7 @@ async function RepartidorContent() {
   const usuario = await requireRolesUsuario(['REPARTIDOR', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
-  const dbClient = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const dbClient = hasSupabaseAdminEnv()
     ? createSupabaseAdminClient()
     : supabase;
 
@@ -101,6 +107,7 @@ async function RepartidorContent() {
       id_pedido,
       nro_nota_venta,
       nro_documento_sac,
+      id_cliente,
       fecha_preventa,
       fecha_despacho,
       fecha_entrega,
@@ -114,10 +121,11 @@ async function RepartidorContent() {
       estado_cobro,
       monto_cobrado_bs,
       observacion_entrega,
-      clientes!inner (
+      clientes (
         id_cliente,
         codigo_cliente_sac,
         nombre_comercial,
+        id_zona,
         direccion,
         telefono,
         localidad,
@@ -169,7 +177,11 @@ async function RepartidorContent() {
     );
   }
 
-  const rows = (data ?? []) as unknown as PedidoRepartoRowRaw[];
+  const rows = await completarProductosClientesZonasPedidos(
+    (data ?? []) as unknown as PedidoRepartoRowRaw[],
+    dbClient,
+    supabase
+  );
 
   const repartidorIds = Array.from(
     new Set(
@@ -281,7 +293,10 @@ async function RepartidorContent() {
         direccion: clienteRel?.direccion ?? null,
         telefono: clienteRel?.telefono ?? null,
         localidad: clienteRel?.localidad ?? null,
-        zona: zonaRel?.nombre_zona ?? 'Sin zona',
+        zona:
+          zonaRel?.nombre_zona?.trim() ||
+          clienteRel?.localidad?.trim() ||
+          'Sin zona',
       },
       vendedor_nombre: vendedorRel?.nombre_completo ?? 'Vendedor',
       detalles,

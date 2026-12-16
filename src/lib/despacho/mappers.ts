@@ -107,12 +107,14 @@ export const PEDIDO_DESPACHO_SELECT = `
   observaciones,
   registrado_por_nombre,
   fecha_preventa,
+  id_cliente,
   id_vendedor,
-  clientes!inner (
+  clientes (
     id_cliente,
     codigo_cliente_sac,
     nombre_comercial,
     razon_social,
+    id_zona,
     nit_ci,
     telefono,
     direccion,
@@ -167,6 +169,7 @@ interface ClienteRelationRaw {
   id_cliente: number;
   codigo_cliente_sac: string;
   nombre_comercial: string;
+  id_zona?: number | null;
   razon_social: string | null;
   nit_ci: string | null;
   telefono: string | null;
@@ -227,6 +230,7 @@ export interface PedidoDespachoRowRaw {
   observaciones: string | null;
   registrado_por_nombre?: string | null;
   fecha_preventa: string;
+  id_cliente?: number | null;
   id_vendedor?: number | null;
   clientes: ClienteRelationRaw | ClienteRelationRaw[] | null;
   vendedor: VendedorRelationRaw | VendedorRelationRaw[] | null;

@@ -111,17 +111,34 @@ async function AdminNuevoPedidoContent() {
     productosRes.error ??
     categoriasRes.error;
 
+  const zonas: ZonaPreventaItem[] = (
+    (zonasRes.data ?? []) as unknown as ZonaPreventaItem[]
+  ).map((z) => ({
+    id_zona: z.id_zona,
+    nombre_zona: z.nombre_zona,
+  }));
+
+  const zonasMap = new Map<number, ZonaRelationRaw>();
+  for (const z of zonas) {
+    zonasMap.set(Number(z.id_zona), z);
+  }
+
   const clientesIniciales: ClientePreventaItem[] = (
     (clientesRes.data ?? []) as unknown as ClienteRowRaw[]
   ).map((c) => {
-    const zonaRel = normalizeRelation(c.zonas_mercado);
+    const zonaRel =
+      normalizeRelation(c.zonas_mercado) ??
+      (c.id_zona ? (zonasMap.get(Number(c.id_zona)) ?? null) : null);
     return {
       id_cliente: c.id_cliente,
       codigo_cliente_sac: c.codigo_cliente_sac,
       nombre_comercial: c.nombre_comercial,
       razon_social: c.razon_social,
       id_zona: c.id_zona,
-      zona: zonaRel?.nombre_zona ?? 'Sin zona asignada',
+      zona:
+        zonaRel?.nombre_zona?.trim() ||
+        c.localidad?.trim() ||
+        'Sin zona asignada',
       nit_ci: c.nit_ci,
       telefono: c.telefono,
       direccion: c.direccion,
@@ -134,13 +151,6 @@ async function AdminNuevoPedidoContent() {
       zonas_mercado: zonaRel,
     };
   });
-
-  const zonas: ZonaPreventaItem[] = (
-    (zonasRes.data ?? []) as unknown as ZonaPreventaItem[]
-  ).map((z) => ({
-    id_zona: z.id_zona,
-    nombre_zona: z.nombre_zona,
-  }));
 
   const categoriasMap = new Map<number, string>();
   const allCategorias: CategoriaPreventaItem[] = (

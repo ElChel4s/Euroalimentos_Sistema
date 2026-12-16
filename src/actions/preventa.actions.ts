@@ -238,19 +238,37 @@ export async function registrarPreventaAction(
     new Set(itemsNormalizados.map((item) => item.id_producto))
   );
   const precioListaMap = new Map<number, number>();
+  const productosActivosSet = new Set<number>();
   if (productIds.length > 0) {
-    const { data: prodsData } = await dbClient
+    const { data: prodsData, error: prodsError } = await dbClient
       .from('productos')
-      .select('id_producto, precio_kilo_bs')
+      .select('id_producto, precio_kilo_bs, activo')
       .in('id_producto', productIds);
+    if (prodsError) {
+      return {
+        ok: false,
+        error:
+          prodsError.message ||
+          'No se pudo validar el catálogo de productos antes de guardar.',
+      };
+    }
     for (const row of (prodsData ?? []) as {
       id_producto: number;
       precio_kilo_bs: number;
+      activo?: boolean;
     }[]) {
-      precioListaMap.set(
-        Number(row.id_producto),
-        Number(Number(row.precio_kilo_bs ?? 0).toFixed(2))
-      );
+      const idProd = Number(row.id_producto);
+      precioListaMap.set(idProd, Number(Number(row.precio_kilo_bs ?? 0).toFixed(2)));
+      if (row.activo !== false) {
+        productosActivosSet.add(idProd);
+      }
+    }
+    if (productIds.some((id) => !productosActivosSet.has(id))) {
+      return {
+        ok: false,
+        error:
+          'Uno o más productos del carrito no existen o ya no están activos en el catálogo. Recarga la página e intenta nuevamente.',
+      };
     }
   }
 
@@ -416,7 +434,7 @@ export async function registrarPedidoAdminAction(
 
   const { data: prodsData, error: prodsError } = await dbClient
     .from('productos')
-    .select('id_producto, precio_kilo_bs')
+    .select('id_producto, precio_kilo_bs, activo')
     .in('id_producto', productIds);
 
   if (prodsError) {
@@ -426,14 +444,28 @@ export async function registrarPedidoAdminAction(
     };
   }
 
+  const productosActivosAdminSet = new Set<number>();
   for (const row of (prodsData ?? []) as {
     id_producto: number;
     precio_kilo_bs: number;
+    activo?: boolean;
   }[]) {
+    const idProd = Number(row.id_producto);
     precioListaMap.set(
-      Number(row.id_producto),
+      idProd,
       Number(Number(row.precio_kilo_bs ?? 0).toFixed(2))
     );
+    if (row.activo !== false) {
+      productosActivosAdminSet.add(idProd);
+    }
+  }
+
+  if (productIds.some((id) => !productosActivosAdminSet.has(id))) {
+    return {
+      ok: false,
+      error:
+        'Uno o más productos seleccionados no existen o están inactivos en el catálogo.',
+    };
   }
 
   const { data, error } = await supabase.rpc('rpc_registrar_preventa', {

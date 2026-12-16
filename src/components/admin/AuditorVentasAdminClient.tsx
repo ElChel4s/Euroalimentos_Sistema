@@ -185,6 +185,48 @@ function toFechaBoliviaYmd(isoString: string): string {
   }).format(fechaObj);
 }
 
+function coincideFechaBolivia(
+  isoString: string | null | undefined,
+  filtroFecha: FiltroFechaTipo,
+  fechaExacta: string,
+  hoyBolivia: string,
+  ayerBolivia: string,
+  hace7DiasBolivia: string
+): boolean {
+  if (filtroFecha === 'TODOS') return true;
+  if (!isoString) return false;
+  const fechaYmd = toFechaBoliviaYmd(isoString);
+  if (!fechaYmd) return false;
+  if (filtroFecha === 'HOY') return fechaYmd === hoyBolivia;
+  if (filtroFecha === 'AYER') return fechaYmd === ayerBolivia;
+  if (filtroFecha === '7DIAS') {
+    return fechaYmd >= hace7DiasBolivia && fechaYmd <= hoyBolivia;
+  }
+  if (filtroFecha === 'EXACTA' && fechaExacta) {
+    return fechaYmd === fechaExacta;
+  }
+  return true;
+}
+
+function resolverMetodoPagoExport(
+  pedido: PedidoAuditoriaAdmin
+): 'EFECTIVO' | 'QR' | 'CREDITO' | 'PENDIENTE' {
+  const cobro: EstadoCobro = pedido.estado_cobro ?? 'PENDIENTE';
+  if (cobro === 'EFECTIVO') return 'EFECTIVO';
+  if (cobro === 'QR') return 'QR';
+  const { modalidad } = resolverModalidadPedido(pedido);
+  if (cobro === 'POR_COBRAR' || modalidad === 'CREDITO') return 'CREDITO';
+  return 'PENDIENTE';
+}
+
+function resolverEstadoCobroExport(
+  pedido: PedidoAuditoriaAdmin
+): 'COBRADO' | 'PENDIENTE' {
+  const cobro: EstadoCobro = pedido.estado_cobro ?? 'PENDIENTE';
+  if (cobro === 'EFECTIVO' || cobro === 'QR') return 'COBRADO';
+  return 'PENDIENTE';
+}
+
 function formatFechaCortaBolivia(isoString: string | null): string {
   if (!isoString) return 'Sin fecha';
   const d = new Date(isoString);
@@ -451,8 +493,16 @@ export function AuditorVentasAdminClient({
 }: AuditorVentasAdminClientProps) {
   const router = useRouter();
 
-  const [pedidosInternos, setPedidosInternos] =
-    useState<PedidoAuditoriaAdmin[]>(pedidos);
+  const [pedidoOverrides, setPedidoOverrides] = useState<{
+    base: PedidoAuditoriaAdmin[];
+    byId: Record<number, PedidoAuditoriaAdmin>;
+  }>({ base: pedidos, byId: {} });
+
+  const pedidosInternos = useMemo(() => {
+    const active = pedidoOverrides.base === pedidos ? pedidoOverrides.byId : {};
+    if (Object.keys(active).length === 0) return pedidos;
+    return pedidos.map((item) => active[item.id_pedido] ?? item);
+  }, [pedidos, pedidoOverrides]);
 
   // Filtros "1-Clic"
   const [filtroEstado, setFiltroEstado] = useState<FiltroEstadoTab>('TODOS');
@@ -501,17 +551,29 @@ export function AuditorVentasAdminClient({
   );
 
   const etiquetaFechaActiva = useMemo(() => {
-    if (filtroFecha === 'HOY') return `Hoy (${formatFechaSoloDia(hoyBolivia)})`;
-    if (filtroFecha === 'AYER')
-      return `Ayer (${formatFechaSoloDia(ayerBolivia)})`;
+    const prefijo =
+      filtroEstado === 'PENDIENTE' ? 'Preventa:' : 'Despacho:';
+    if (filtroFecha === 'HOY') {
+      return `${prefijo} Hoy (${formatFechaSoloDia(hoyBolivia)})`;
+    }
+    if (filtroFecha === 'AYER') {
+      return `${prefijo} Ayer (${formatFechaSoloDia(ayerBolivia)})`;
+    }
     if (filtroFecha === '7DIAS') {
-      return `Últimos 7 días (${formatFechaSoloDia(hace7DiasBolivia)} al ${formatFechaSoloDia(hoyBolivia)})`;
+      return `${prefijo} Últimos 7 días (${formatFechaSoloDia(hace7DiasBolivia)} al ${formatFechaSoloDia(hoyBolivia)})`;
     }
     if (filtroFecha === 'EXACTA' && fechaExacta) {
-      return `Día puntual: ${formatFechaSoloDia(fechaExacta)}`;
+      return `${prefijo} ${formatFechaSoloDia(fechaExacta)}`;
     }
     return 'Todo el historial';
-  }, [filtroFecha, fechaExacta, hoyBolivia, ayerBolivia, hace7DiasBolivia]);
+  }, [
+    filtroEstado,
+    filtroFecha,
+    fechaExacta,
+    hoyBolivia,
+    ayerBolivia,
+    hace7DiasBolivia,
+  ]);
 
   const hayFiltrosActivos =
     filtroEstado !== 'TODOS' ||
@@ -528,32 +590,12 @@ export function AuditorVentasAdminClient({
     setPaginaActual(1);
   };
 
-  // Paso 1 de filtrado: Fecha (en America/La_Paz), Método de Cobro y Buscador instantáneo
-  const pedidosFiltradosSinEstado = useMemo(() => {
+  // Paso 1 de filtrado: Método de Cobro y Buscador instantáneo
+  const pedidosTrasCobroYBusqueda = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
 
     return pedidosInternos.filter((p) => {
-      // 1. Filtro por fecha de ingreso en zona horaria Bolivia (UTC-4)
-      if (filtroFecha !== 'TODOS') {
-        const fechaPedido = toFechaBoliviaYmd(p.fecha_preventa);
-        if (filtroFecha === 'HOY' && fechaPedido !== hoyBolivia) return false;
-        if (filtroFecha === 'AYER' && fechaPedido !== ayerBolivia) return false;
-        if (
-          filtroFecha === '7DIAS' &&
-          (fechaPedido < hace7DiasBolivia || fechaPedido > hoyBolivia)
-        ) {
-          return false;
-        }
-        if (
-          filtroFecha === 'EXACTA' &&
-          fechaExacta &&
-          fechaPedido !== fechaExacta
-        ) {
-          return false;
-        }
-      }
-
-      // 2. Filtro por método / estado de cobro
+      // 1. Filtro por método / estado de cobro
       if (filtroCobro !== 'TODOS') {
         const cobro: EstadoCobro = p.estado_cobro ?? 'PENDIENTE';
         if (filtroCobro === 'EFECTIVO' && cobro !== 'EFECTIVO') return false;
@@ -567,7 +609,7 @@ export function AuditorVentasAdminClient({
         }
       }
 
-      // 3. Buscador instantáneo (Nota, #PED, Cliente, Zona, Vendedor, Repartidor, Productos)
+      // 2. Buscador instantáneo (Nota, #PED, Cliente, Zona, Vendedor, Repartidor, Productos)
       if (q) {
         const notaPad = formatNota(p.nro_nota_venta)?.toLowerCase() ?? '';
         const notaRaw = String(p.nro_nota_venta ?? '');
@@ -612,56 +654,164 @@ export function AuditorVentasAdminClient({
 
       return true;
     });
-  }, [
-    pedidosInternos,
-    filtroFecha,
-    fechaExacta,
-    hoyBolivia,
-    ayerBolivia,
-    hace7DiasBolivia,
-    filtroCobro,
-    busqueda,
-  ]);
+  }, [pedidosInternos, filtroCobro, busqueda]);
 
-  // Contadores en vivo del período/filtros seleccionados
+  // Paso 2: Contadores en vivo respetando fecha_despacho para despachados/entregados
+  // y fecha_preventa como respaldo exclusivo para la pestaña Pendientes
   const contadoresEstado = useMemo(() => {
     let pendientes = 0;
     let despachadosSinEntrega = 0;
     let entregados = 0;
     let anulados = 0;
 
-    for (const p of pedidosFiltradosSinEstado) {
-      if (p.estado === 'PENDIENTE') pendientes += 1;
-      else if (p.estado === 'ANULADO') anulados += 1;
-      else if (esPedidoEntregado(p)) entregados += 1;
+    for (const p of pedidosTrasCobroYBusqueda) {
+      if (p.estado === 'PENDIENTE') {
+        if (
+          coincideFechaBolivia(
+            p.fecha_preventa,
+            filtroFecha,
+            fechaExacta,
+            hoyBolivia,
+            ayerBolivia,
+            hace7DiasBolivia
+          )
+        ) {
+          pendientes += 1;
+        }
+        continue;
+      }
+
+      if (p.estado === 'ANULADO') {
+        const fechaAnulacionRef =
+          p.fecha_despacho ?? p.anulacion?.fecha_anulacion ?? p.fecha_preventa;
+        if (
+          coincideFechaBolivia(
+            fechaAnulacionRef,
+            filtroFecha,
+            fechaExacta,
+            hoyBolivia,
+            ayerBolivia,
+            hace7DiasBolivia
+          )
+        ) {
+          anulados += 1;
+        }
+        continue;
+      }
+
+      // DESPACHADO / ENTREGADO filtran estrictamente por fecha_despacho
+      if (
+        !coincideFechaBolivia(
+          p.fecha_despacho,
+          filtroFecha,
+          fechaExacta,
+          hoyBolivia,
+          ayerBolivia,
+          hace7DiasBolivia
+        )
+      ) {
+        continue;
+      }
+
+      if (esPedidoEntregado(p)) entregados += 1;
       else despachadosSinEntrega += 1;
     }
 
+    const totalVistaTodos =
+      filtroFecha === 'TODOS'
+        ? pendientes + despachadosSinEntrega + entregados + anulados
+        : despachadosSinEntrega + entregados + anulados;
+
     return {
-      TODOS: pedidosFiltradosSinEstado.length,
+      TODOS: totalVistaTodos,
       PENDIENTE: pendientes,
       DESPACHADO: despachadosSinEntrega,
       ENTREGADO: entregados,
       ANULADO: anulados,
     };
-  }, [pedidosFiltradosSinEstado]);
+  }, [
+    pedidosTrasCobroYBusqueda,
+    filtroFecha,
+    fechaExacta,
+    hoyBolivia,
+    ayerBolivia,
+    hace7DiasBolivia,
+  ]);
 
-  // Lista final filtrada por pestaña de estado
+  // Lista final filtrada por estado + regla de fecha operativa
   const pedidosFiltrados = useMemo(() => {
-    if (filtroEstado === 'TODOS') return pedidosFiltradosSinEstado;
-    if (filtroEstado === 'PENDIENTE') {
-      return pedidosFiltradosSinEstado.filter((p) => p.estado === 'PENDIENTE');
-    }
-    if (filtroEstado === 'ANULADO') {
-      return pedidosFiltradosSinEstado.filter((p) => p.estado === 'ANULADO');
-    }
-    if (filtroEstado === 'ENTREGADO') {
-      return pedidosFiltradosSinEstado.filter((p) => esPedidoEntregado(p));
-    }
-    return pedidosFiltradosSinEstado.filter(
-      (p) => p.estado === 'DESPACHADO' && !esPedidoEntregado(p)
-    );
-  }, [pedidosFiltradosSinEstado, filtroEstado]);
+    const lista = pedidosTrasCobroYBusqueda.filter((p) => {
+      if (filtroEstado === 'PENDIENTE') {
+        if (p.estado !== 'PENDIENTE') return false;
+        return coincideFechaBolivia(
+          p.fecha_preventa,
+          filtroFecha,
+          fechaExacta,
+          hoyBolivia,
+          ayerBolivia,
+          hace7DiasBolivia
+        );
+      }
+
+      if (p.estado === 'PENDIENTE') {
+        return filtroEstado === 'TODOS' && filtroFecha === 'TODOS';
+      }
+
+      if (p.estado === 'ANULADO') {
+        if (filtroEstado !== 'TODOS' && filtroEstado !== 'ANULADO') {
+          return false;
+        }
+        const fechaAnulacionRef =
+          p.fecha_despacho ?? p.anulacion?.fecha_anulacion ?? p.fecha_preventa;
+        return coincideFechaBolivia(
+          fechaAnulacionRef,
+          filtroFecha,
+          fechaExacta,
+          hoyBolivia,
+          ayerBolivia,
+          hace7DiasBolivia
+        );
+      }
+
+      // DESPACHADO o ENTREGADO -> siempre por fecha_despacho
+      if (
+        !coincideFechaBolivia(
+          p.fecha_despacho,
+          filtroFecha,
+          fechaExacta,
+          hoyBolivia,
+          ayerBolivia,
+          hace7DiasBolivia
+        )
+      ) {
+        return false;
+      }
+
+      if (filtroEstado === 'ENTREGADO') return esPedidoEntregado(p);
+      if (filtroEstado === 'DESPACHADO') return !esPedidoEntregado(p);
+      return filtroEstado === 'TODOS';
+    });
+
+    return [...lista].sort((a, b) => {
+      const refA =
+        filtroEstado === 'PENDIENTE'
+          ? a.fecha_preventa
+          : (a.fecha_despacho ?? a.fecha_preventa);
+      const refB =
+        filtroEstado === 'PENDIENTE'
+          ? b.fecha_preventa
+          : (b.fecha_despacho ?? b.fecha_preventa);
+      return new Date(refB).getTime() - new Date(refA).getTime();
+    });
+  }, [
+    pedidosTrasCobroYBusqueda,
+    filtroEstado,
+    filtroFecha,
+    fechaExacta,
+    hoyBolivia,
+    ayerBolivia,
+    hace7DiasBolivia,
+  ]);
 
   // 4 Tarjetas KPI de Cierre de Caja (excluyendo ANULADO)
   const kpisCaja = useMemo(() => {
@@ -725,7 +875,6 @@ export function AuditorVentasAdminClient({
   const construirFilasExportacion = (): HistorialCobrosExcelRow[] => {
     return pedidosFiltrados.map((p) => {
       const res = calcularResumenPedido(p);
-      const { modalidad } = resolverModalidadPedido(p);
       const estadoEtiqueta =
         p.estado === 'ANULADO'
           ? 'ANULADO'
@@ -735,27 +884,38 @@ export function AuditorVentasAdminClient({
               ? 'ENTREGADO'
               : 'DESPACHADO';
       const cobroKey: EstadoCobro = p.estado_cobro ?? 'PENDIENTE';
-      const cobroLabel = ESTADO_COBRO_CONFIG[cobroKey]?.label ?? cobroKey;
+      const cobroEstadoExport = resolverEstadoCobroExport(p);
+      const metodoPagoExport = resolverMetodoPagoExport(p);
+      const montoCobradoNum =
+        p.monto_cobrado_bs !== null && p.monto_cobrado_bs !== undefined
+          ? Number(Number(p.monto_cobrado_bs).toFixed(2))
+          : cobroKey === 'EFECTIVO' || cobroKey === 'QR'
+            ? Number(res.totalBs.toFixed(2))
+            : 0;
 
       return {
         nota: formatNota(p.nro_nota_venta)
           ? `#${formatNota(p.nro_nota_venta)}`
           : `#${formatPedidoCode(p.id_pedido)}`,
-        pedido: `#${formatPedidoCode(p.id_pedido)}`,
-        fecha: formatFechaCortaBolivia(p.fecha_preventa),
+        fecha_preventa: formatFechaCortaBolivia(p.fecha_preventa),
+        fecha_despacho: p.fecha_despacho
+          ? formatFechaCortaBolivia(p.fecha_despacho)
+          : p.estado === 'PENDIENTE'
+            ? 'Pendiente de despacho'
+            : '',
+        fecha_entrega_cobro: p.fecha_entrega
+          ? formatFechaCortaBolivia(p.fecha_entrega)
+          : '',
         estado_pedido: estadoEtiqueta,
         cliente: `${p.clientes.codigo_cliente_sac} - ${p.clientes.nombre_comercial}`,
-        zona: p.clientes.zona.nombre_zona,
         vendedor: p.vendedor.nombre_completo,
         repartidor: p.repartidor?.nombre_completo ?? 'Sin asignar',
-        kilos: res.kgEfectivos,
-        total_bs: res.totalBs,
-        metodo_pago: modalidad,
-        estado_cobro: cobroLabel,
-        monto_cobrado_bs:
-          p.monto_cobrado_bs !== null && p.monto_cobrado_bs !== undefined
-            ? Number(p.monto_cobrado_bs)
-            : '',
+        kilos_reales: res.kgRealesTotales,
+        total_nota_bs: res.totalBs,
+        metodo_pago: metodoPagoExport,
+        estado_cobro: cobroEstadoExport,
+        monto_cobrado_bs: montoCobradoNum,
+        observacion_entrega: p.observacion_entrega?.trim() ?? '',
       };
     });
   };
@@ -772,38 +932,38 @@ export function AuditorVentasAdminClient({
     const filas = construirFilasExportacion();
     const headers = [
       'Nota',
-      'Pedido',
-      'Fecha',
-      'Estado',
+      'Fecha Preventa',
+      'Fecha Despacho',
+      'Fecha Entrega / Cobro',
+      'Estado Pedido',
       'Cliente',
-      'Zona',
       'Vendedor',
       'Repartidor',
-      'Kilos',
-      'Total Bs',
-      'Metodo Pago',
+      'Kilos Reales',
+      'Total Nota (Bs)',
+      'Método Pago',
       'Estado Cobro',
-      'Monto Cobrado Bs',
+      'Monto Cobrado (Bs)',
+      'Observación Entrega',
     ];
     const lines = [
       headers.join(','),
       ...filas.map((f) =>
         [
           escapeCsvField(f.nota),
-          escapeCsvField(f.pedido),
-          escapeCsvField(f.fecha),
+          escapeCsvField(f.fecha_preventa),
+          escapeCsvField(f.fecha_despacho),
+          escapeCsvField(f.fecha_entrega_cobro),
           escapeCsvField(f.estado_pedido),
           escapeCsvField(f.cliente),
-          escapeCsvField(f.zona),
           escapeCsvField(f.vendedor),
           escapeCsvField(f.repartidor),
-          f.kilos.toFixed(3),
-          f.total_bs.toFixed(2),
+          f.kilos_reales.toFixed(3),
+          f.total_nota_bs.toFixed(2),
           escapeCsvField(f.metodo_pago),
           escapeCsvField(f.estado_cobro),
-          typeof f.monto_cobrado_bs === 'number'
-            ? f.monto_cobrado_bs.toFixed(2)
-            : '',
+          f.monto_cobrado_bs.toFixed(2),
+          escapeCsvField(f.observacion_entrega),
         ].join(',')
       ),
     ];
@@ -856,44 +1016,52 @@ export function AuditorVentasAdminClient({
         return;
       }
 
-      setPedidosInternos((prev) =>
-        prev.map((item) => {
-          if (item.id_pedido !== pedidoEditar.id_pedido) return item;
-          const nuevosDetalles = item.detalle_pedidos.map((det) => {
-            const actualizado = resultado.detalles.find(
-              (r) => r.id_detalle === det.id_detalle
-            );
-            if (!actualizado) return det;
+      const nuevoPedidoItem = (() => {
+        const baseItem = pedidosInternos.find(
+          (i) => i.id_pedido === pedidoEditar.id_pedido
+        );
+        if (!baseItem) return null;
+        const nuevosDetalles = baseItem.detalle_pedidos.map((det) => {
+          const actualizado = resultado.detalles.find(
+            (r) => r.id_detalle === det.id_detalle
+          );
+          if (!actualizado) return det;
 
-            const esCort = Boolean(
-              det.es_cortesia || item.es_pedido_cortesia_pura
-            );
-            return {
-              ...det,
-              kilos_estimados: actualizado.kilos_estimados,
-              kilos_reales: actualizado.kilos_reales,
-              subtotal_bs: esCort
-                ? 0
-                : Number(
-                    actualizado.subtotal_bs ??
-                      (actualizado.kilos_reales ??
-                        actualizado.kilos_estimados) *
-                        det.precio_unitario_congelado
-                  ),
-            };
-          });
-
-          const actualizadoItem = {
-            ...item,
-            observaciones: resultado.observaciones,
-            detalle_pedidos: nuevosDetalles,
+          const esCort = Boolean(
+            det.es_cortesia || baseItem.es_pedido_cortesia_pura
+          );
+          return {
+            ...det,
+            kilos_estimados: actualizado.kilos_estimados,
+            kilos_reales: actualizado.kilos_reales,
+            subtotal_bs: esCort
+              ? 0
+              : Number(
+                  actualizado.subtotal_bs ??
+                    (actualizado.kilos_reales ?? actualizado.kilos_estimados) *
+                      det.precio_unitario_congelado
+                ),
           };
-          if (pedidoAuditar?.id_pedido === item.id_pedido) {
-            setPedidoAuditar(actualizadoItem);
-          }
-          return actualizadoItem;
-        })
-      );
+        });
+        return {
+          ...baseItem,
+          observaciones: resultado.observaciones,
+          detalle_pedidos: nuevosDetalles,
+        };
+      })();
+
+      if (nuevoPedidoItem) {
+        setPedidoOverrides((prev) => ({
+          base: pedidos,
+          byId: {
+            ...(prev.base === pedidos ? prev.byId : {}),
+            [nuevoPedidoItem.id_pedido]: nuevoPedidoItem,
+          },
+        }));
+        if (pedidoAuditar?.id_pedido === nuevoPedidoItem.id_pedido) {
+          setPedidoAuditar(nuevoPedidoItem);
+        }
+      }
 
       setToastFeedback(
         `Orden #${formatPedidoCode(pedidoEditar.id_pedido)} actualizada correctamente.`
@@ -955,20 +1123,26 @@ export function AuditorVentasAdminClient({
         },
       };
 
-      setPedidosInternos((prev) =>
-        prev.map((item) => {
-          if (item.id_pedido !== pedidoAnular.id_pedido) return item;
-          const actualizado = {
-            ...item,
-            estado: 'ANULADO' as const,
-            anulacion: nuevaAnulacion,
-          };
-          if (pedidoAuditar?.id_pedido === item.id_pedido) {
-            setPedidoAuditar(actualizado);
-          }
-          return actualizado;
-        })
+      const baseAnulado = pedidosInternos.find(
+        (i) => i.id_pedido === pedidoAnular.id_pedido
       );
+      if (baseAnulado) {
+        const actualizado: PedidoAuditoriaAdmin = {
+          ...baseAnulado,
+          estado: 'ANULADO' as const,
+          anulacion: nuevaAnulacion,
+        };
+        setPedidoOverrides((prev) => ({
+          base: pedidos,
+          byId: {
+            ...(prev.base === pedidos ? prev.byId : {}),
+            [actualizado.id_pedido]: actualizado,
+          },
+        }));
+        if (pedidoAuditar?.id_pedido === actualizado.id_pedido) {
+          setPedidoAuditar(actualizado);
+        }
+      }
 
       const labelNota =
         formatNota(pedidoAnular.nro_nota_venta) ??
@@ -1233,11 +1407,15 @@ export function AuditorVentasAdminClient({
 
           {/* FILA 2: Filtros Rápidos de Fecha + Método de Cobro */}
           <div className="flex flex-col gap-3 border-t border-slate-200 pt-3 lg:flex-row lg:items-center lg:justify-between">
-            {/* Fecha de ingreso/operación */}
+            {/* Fecha de despacho (o preventa en Pendientes) */}
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 pr-1 font-mono text-[11px] font-black uppercase text-black">
                 <Calendar className="h-3.5 w-3.5 text-[#A30D11]" />
-                <span>Fecha:</span>
+                <span>
+                  {filtroEstado === 'PENDIENTE'
+                    ? 'Fecha Preventa:'
+                    : 'Fecha Despacho:'}
+                </span>
               </span>
 
               {(
@@ -1433,7 +1611,8 @@ export function AuditorVentasAdminClient({
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b-4 border-[#A30D11] bg-black font-mono text-[11px] font-bold uppercase tracking-wider text-white">
-                    <th className="px-4 py-3.5">N° Nota / Fecha</th>
+                    <th className="px-4 py-3.5">N° Nota</th>
+                    <th className="px-3.5 py-3.5">Despacho / Entrega y Preventa</th>
                     <th className="px-3.5 py-3.5">Cliente y Zona</th>
                     <th className="px-3.5 py-3.5">Vendedor / Repartidor</th>
                     <th className="px-3.5 py-3.5 text-right">Kilos</th>
@@ -1488,7 +1667,40 @@ export function AuditorVentasAdminClient({
                               #{formatPedidoCode(pedido.id_pedido)}
                             </div>
                           )}
-                          <div className="mt-1 font-mono text-[11px] font-semibold tabular-nums text-slate-700">
+                        </td>
+
+                        <td className="min-w-[195px] space-y-1 px-3.5 py-3 align-top">
+                          {pedido.estado === 'PENDIENTE' ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-900">
+                              <Clock className="h-3 w-3 text-amber-700" />
+                              Pendiente de despacho
+                            </span>
+                          ) : pedido.fecha_despacho ? (
+                            <div className="font-mono text-xs font-extrabold tabular-nums text-black">
+                              <span className="mr-1 text-[10px] font-bold uppercase text-slate-500">
+                                Desp:
+                              </span>
+                              {formatFechaCortaBolivia(pedido.fecha_despacho)}
+                            </div>
+                          ) : (
+                            <div className="font-mono text-xs font-bold text-slate-500">
+                              Sin despacho
+                            </div>
+                          )}
+
+                          {pedido.fecha_entrega && (
+                            <div className="font-mono text-[11px] font-extrabold tabular-nums text-emerald-800">
+                              <span className="mr-1 text-[10px] font-bold uppercase text-emerald-700">
+                                Entr:
+                              </span>
+                              {formatFechaCortaBolivia(pedido.fecha_entrega)}
+                            </div>
+                          )}
+
+                          <div className="font-mono text-[11px] font-medium tabular-nums text-slate-500">
+                            <span className="mr-1 text-[10px] font-bold uppercase text-slate-400">
+                              Prev:
+                            </span>
                             {formatFechaCortaBolivia(pedido.fecha_preventa)}
                           </div>
                         </td>
@@ -1606,9 +1818,30 @@ export function AuditorVentasAdminClient({
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 font-mono text-xs font-semibold text-slate-600">
-                          {formatFechaCortaBolivia(pedido.fecha_preventa)}
-                        </p>
+                        <div className="mt-1 space-y-0.5">
+                          {pedido.estado === 'PENDIENTE' ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-900">
+                              <Clock className="h-3 w-3 text-amber-700" />
+                              Pendiente de despacho
+                            </span>
+                          ) : pedido.fecha_despacho ? (
+                            <p className="font-mono text-xs font-extrabold tabular-nums text-black">
+                              Desp: {formatFechaCortaBolivia(pedido.fecha_despacho)}
+                            </p>
+                          ) : (
+                            <p className="font-mono text-xs font-bold text-slate-500">
+                              Sin despacho
+                            </p>
+                          )}
+                          {pedido.fecha_entrega && (
+                            <p className="font-mono text-[11px] font-bold tabular-nums text-emerald-800">
+                              Entr: {formatFechaCortaBolivia(pedido.fecha_entrega)}
+                            </p>
+                          )}
+                          <p className="font-mono text-[11px] font-medium tabular-nums text-slate-500">
+                            Prev (Ingreso): {formatFechaCortaBolivia(pedido.fecha_preventa)}
+                          </p>
+                        </div>
                       </div>
 
                       {renderEstadoPedidoBadge(pedido)}
@@ -1838,32 +2071,57 @@ export function AuditorVentasAdminClient({
                   </div>
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <span className="font-mono text-[10px] font-bold uppercase text-slate-500">
-                    Trazabilidad
+                    Trazabilidad Operativa
                   </span>
-                  <div className="flex items-center gap-1.5 text-slate-800">
-                    <User className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  <div className="text-slate-800">
+                    <strong>Despacho:</strong>{' '}
+                    {pedidoAuditar.estado === 'PENDIENTE' ? (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-amber-900">
+                        Pendiente de despacho
+                      </span>
+                    ) : pedidoAuditar.fecha_despacho ? (
+                      <span>
+                        {pedidoAuditar.despachador?.nombre_completo ?? 'Planta'}{' '}
+                        (
+                        <span className="font-mono font-bold text-black">
+                          {formatFechaCortaBolivia(pedidoAuditar.fecha_despacho)}
+                        </span>
+                        )
+                      </span>
+                    ) : (
+                      'Sin despacho registrado'
+                    )}
+                  </div>
+                  <div className="text-slate-800">
+                    <strong>Entrega / Cobro:</strong>{' '}
+                    {pedidoAuditar.fecha_entrega ? (
+                      <span>
+                        {pedidoAuditar.repartidor?.nombre_completo ??
+                          'Repartidor'}{' '}
+                        (
+                        <span className="font-mono font-bold text-emerald-800">
+                          {formatFechaCortaBolivia(pedidoAuditar.fecha_entrega)}
+                        </span>
+                        )
+                      </span>
+                    ) : pedidoAuditar.repartidor ? (
+                      pedidoAuditar.repartidor.nombre_completo
+                    ) : (
+                      'Sin entrega registrada'
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 text-slate-600">
+                    <User className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                     <span>
-                      <strong>Preventa:</strong>{' '}
+                      <strong>Preventa (Ingreso):</strong>{' '}
                       {pedidoAuditar.vendedor.nombre_completo} (
                       <span className="font-mono">
                         {formatFechaCortaBolivia(pedidoAuditar.fecha_preventa)}
                       </span>
                       )
                     </span>
-                  </div>
-                  <div className="text-slate-800">
-                    <strong>Despacho:</strong>{' '}
-                    {pedidoAuditar.despachador
-                      ? `${pedidoAuditar.despachador.nombre_completo} (${formatFechaCortaBolivia(pedidoAuditar.fecha_despacho)})`
-                      : 'Pendiente de pesaje'}
-                  </div>
-                  <div className="text-slate-800">
-                    <strong>Reparto:</strong>{' '}
-                    {pedidoAuditar.repartidor
-                      ? `${pedidoAuditar.repartidor.nombre_completo}${pedidoAuditar.fecha_entrega ? ` (${formatFechaCortaBolivia(pedidoAuditar.fecha_entrega)})` : ''}`
-                      : 'Sin entrega registrada'}
                   </div>
                 </div>
 

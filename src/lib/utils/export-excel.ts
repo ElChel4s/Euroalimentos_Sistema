@@ -816,23 +816,24 @@ export function exportarReporteSemanalInventarioExcel(
 
 export interface HistorialCobrosExcelRow {
   nota: string;
-  pedido: string;
-  fecha: string;
+  fecha_preventa: string;
+  fecha_despacho: string;
+  fecha_entrega_cobro: string;
   estado_pedido: string;
   cliente: string;
-  zona: string;
   vendedor: string;
   repartidor: string;
-  kilos: number;
-  total_bs: number;
-  metodo_pago: string;
-  estado_cobro: string;
-  monto_cobrado_bs: number | string;
+  kilos_reales: number;
+  total_nota_bs: number;
+  metodo_pago: 'EFECTIVO' | 'QR' | 'CREDITO' | 'PENDIENTE' | string;
+  estado_cobro: 'COBRADO' | 'PENDIENTE' | string;
+  monto_cobrado_bs: number;
+  observacion_entrega: string;
 }
 
 /**
  * Descarga en formato Excel (.xlsx) los pedidos filtrados de Historial y Cobros
- * con columnas listas para contabilidad y cierre de caja.
+ * con columnas explícitas para contabilidad y cierre de caja.
  */
 export function exportarHistorialCobrosExcel(
   filas: HistorialCobrosExcelRow[],
@@ -844,56 +845,53 @@ export function exportarHistorialCobrosExcel(
     [],
     [
       'Nota',
-      'Pedido',
-      'Fecha',
-      'Estado',
+      'Fecha Preventa',
+      'Fecha Despacho',
+      'Fecha Entrega / Cobro',
+      'Estado Pedido',
       'Cliente',
-      'Zona',
       'Vendedor',
       'Repartidor',
-      'Kilos',
-      'Total Bs',
+      'Kilos Reales',
+      'Total Nota (Bs)',
       'Método Pago',
       'Estado Cobro',
-      'Monto Cobrado Bs',
+      'Monto Cobrado (Bs)',
+      'Observación Entrega',
     ],
   ];
 
   const headerRowIdx = 3;
-  let totalKilos = 0;
-  let totalBs = 0;
+  let totalKilosReales = 0;
+  let totalNotaBs = 0;
   let totalCobrado = 0;
 
   filas.forEach((f) => {
-    const kg = Number(Number(f.kilos ?? 0).toFixed(3));
-    const bs = Number(Number(f.total_bs ?? 0).toFixed(2));
-    const cobradoNum =
-      typeof f.monto_cobrado_bs === 'number'
-        ? Number(f.monto_cobrado_bs.toFixed(2))
-        : '';
+    const kgReales = Number(Number(f.kilos_reales ?? 0).toFixed(3));
+    const totalNota = Number(Number(f.total_nota_bs ?? 0).toFixed(2));
+    const cobradoNum = Number(Number(f.monto_cobrado_bs ?? 0).toFixed(2));
 
     if (f.estado_pedido !== 'ANULADO') {
-      totalKilos += kg;
-      totalBs += bs;
-      if (typeof cobradoNum === 'number') {
-        totalCobrado += cobradoNum;
-      }
+      totalKilosReales += kgReales;
+      totalNotaBs += totalNota;
+      totalCobrado += cobradoNum;
     }
 
     aoa.push([
       f.nota,
-      f.pedido,
-      f.fecha,
+      f.fecha_preventa,
+      f.fecha_despacho,
+      f.fecha_entrega_cobro,
       f.estado_pedido,
       f.cliente,
-      f.zona,
       f.vendedor,
       f.repartidor,
-      kg,
-      bs,
+      kgReales,
+      totalNota,
       f.metodo_pago,
       f.estado_cobro,
       cobradoNum,
+      f.observacion_entrega,
     ]);
   });
 
@@ -906,11 +904,12 @@ export function exportarHistorialCobrosExcel(
     '',
     '',
     '',
-    Number(totalKilos.toFixed(3)),
-    Number(totalBs.toFixed(2)),
+    Number(totalKilosReales.toFixed(3)),
+    Number(totalNotaBs.toFixed(2)),
     '',
     '',
     Number(totalCobrado.toFixed(2)),
+    '',
   ]);
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);

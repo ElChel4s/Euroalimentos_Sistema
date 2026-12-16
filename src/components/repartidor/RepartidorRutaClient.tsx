@@ -127,7 +127,17 @@ export function RepartidorRutaClient({
   perfilRepartidor,
 }: RepartidorRutaClientProps) {
   const router = useRouter();
-  const [pedidos, setPedidos] = useState<PedidoRepartoItem[]>(pedidosIniciales);
+  const [pedidoOverrides, setPedidoOverrides] = useState<{
+    base: PedidoRepartoItem[];
+    byId: Record<number, PedidoRepartoItem>;
+  }>({ base: pedidosIniciales, byId: {} });
+
+  const pedidos = useMemo(() => {
+    const active =
+      pedidoOverrides.base === pedidosIniciales ? pedidoOverrides.byId : {};
+    if (Object.keys(active).length === 0) return pedidosIniciales;
+    return pedidosIniciales.map((item) => active[item.id_pedido] ?? item);
+  }, [pedidosIniciales, pedidoOverrides]);
   const [filtroRuta, setFiltroRuta] = useState<FiltroRuta>('PENDIENTES');
   const [busqueda, setBusqueda] = useState<string>('');
   const [feedback, setFeedback] = useState<{
@@ -309,23 +319,25 @@ export function RepartidorRutaClient({
         return;
       }
 
-      setPedidos((prev) =>
-        prev.map((item) =>
-          item.id_pedido === res.data.id_pedido
-            ? {
-                ...item,
-                id_repartidor: res.data.id_repartidor,
-                repartidor_nombre: res.data.repartidor_nombre,
-                modalidad_venta: res.data.modalidad_venta,
-                plazo_credito_dias: res.data.plazo_credito_dias,
-                estado_cobro: res.data.estado_cobro,
-                monto_cobrado_bs: res.data.monto_cobrado_bs,
-                observacion_entrega: res.data.observacion_entrega,
-                fecha_entrega: res.data.fecha_entrega,
-              }
-            : item
-        )
-      );
+      const actualizado: PedidoRepartoItem = {
+        ...pedidoActivo,
+        id_repartidor: res.data.id_repartidor,
+        repartidor_nombre: res.data.repartidor_nombre,
+        modalidad_venta: res.data.modalidad_venta,
+        plazo_credito_dias: res.data.plazo_credito_dias,
+        estado_cobro: res.data.estado_cobro,
+        monto_cobrado_bs: res.data.monto_cobrado_bs,
+        observacion_entrega: res.data.observacion_entrega,
+        fecha_entrega: res.data.fecha_entrega,
+      };
+
+      setPedidoOverrides((prev) => ({
+        base: pedidosIniciales,
+        byId: {
+          ...(prev.base === pedidosIniciales ? prev.byId : {}),
+          [res.data.id_pedido]: actualizado,
+        },
+      }));
 
       setFeedback({
         tipo: 'ok',
@@ -338,8 +350,29 @@ export function RepartidorRutaClient({
       });
       setPedidoActivo(null);
       router.refresh();
-    } catch {
-      setErrorModal('No se pudo conectar con el servidor. Intente nuevamente.');
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : '';
+      const esDeployDesactualizado =
+        /failed to find server action/i.test(errMsg) ||
+        /\b404\b/.test(errMsg) ||
+        /server action.*not found/i.test(errMsg);
+
+      if (esDeployDesactualizado) {
+        setErrorModal('El sistema se actualizó. Recargando...');
+        window.location.reload();
+        return;
+      }
+
+      setErrorModal(
+        errMsg.trim()
+          ? `No se pudo confirmar la entrega: ${errMsg}`
+          : 'No se pudo conectar con el servidor. Intente nuevamente.'
+      );
     } finally {
       setGuardando(false);
     }

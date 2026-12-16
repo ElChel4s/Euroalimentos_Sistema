@@ -2,6 +2,20 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+
+function calcularDisponibleKg(
+  prod: Pick<
+    ProductoProduccionItem,
+    'stock_fisico_kilos' | 'stock_comprometido_kilos'
+  >
+): number {
+  return Number(
+    (
+      Number(prod.stock_fisico_kilos ?? 0) -
+      Number(prod.stock_comprometido_kilos ?? 0)
+    ).toFixed(3)
+  );
+}
 import {
   AlertTriangle,
   ArrowRight,
@@ -95,15 +109,29 @@ export function IngresoLotesClient({
 }: IngresoLotesClientProps) {
   const router = useRouter();
 
-  const [productos, setProductos] =
-    useState<ProductoProduccionItem[]>(initialProductos);
-  const [prevInitialProductos, setPrevInitialProductos] =
-    useState<ProductoProduccionItem[]>(initialProductos);
+  const [stockOverrides, setStockOverrides] = useState<{
+    base: ProductoProduccionItem[];
+    byId: Record<
+      number,
+      {
+        stock_fisico_kilos: number;
+        stock_comprometido_kilos: number;
+        stock_disponible_kilos: number;
+      }
+    >;
+  }>({ base: initialProductos, byId: {} });
 
-  if (initialProductos !== prevInitialProductos) {
-    setPrevInitialProductos(initialProductos);
-    setProductos(initialProductos);
-  }
+  const productos = useMemo(() => {
+    const activeOverrides =
+      stockOverrides.base === initialProductos ? stockOverrides.byId : {};
+    if (Object.keys(activeOverrides).length === 0) {
+      return initialProductos;
+    }
+    return initialProductos.map((item) => {
+      const override = activeOverrides[item.id_producto];
+      return override ? { ...item, ...override } : item;
+    });
+  }, [initialProductos, stockOverrides]);
 
   const [vistaMovil, setVistaMovil] = useState<'ingreso' | 'deficit'>(
     'ingreso'
@@ -142,18 +170,15 @@ export function IngresoLotesClient({
 
   const productosEnDeficit = useMemo(() => {
     return productos
-      .filter((p) => Number(p.stock_disponible_kilos) <= 0)
-      .sort(
-        (a, b) =>
-          Number(a.stock_disponible_kilos) - Number(b.stock_disponible_kilos)
-      );
+      .filter((p) => calcularDisponibleKg(p) <= 0)
+      .sort((a, b) => calcularDisponibleKg(a) - calcularDisponibleKg(b));
   }, [productos]);
 
   const productosMonitorFiltrados = useMemo(() => {
     const q = busquedaMonitor.trim().toLowerCase();
     return productos
       .filter((p) => {
-        if (filtroMonitor === 'DEFICIT' && Number(p.stock_disponible_kilos) > 0) {
+        if (filtroMonitor === 'DEFICIT' && calcularDisponibleKg(p) > 0) {
           return false;
         }
         if (filtroMonitor === 'GRANEL' && p.formato !== 'GRANEL') {
@@ -169,10 +194,12 @@ export function IngresoLotesClient({
         );
       })
       .sort((a, b) => {
-        const aDef = Number(a.stock_disponible_kilos) <= 0 ? 0 : 1;
-        const bDef = Number(b.stock_disponible_kilos) <= 0 ? 0 : 1;
+        const dispA = calcularDisponibleKg(a);
+        const dispB = calcularDisponibleKg(b);
+        const aDef = dispA <= 0 ? 0 : 1;
+        const bDef = dispB <= 0 ? 0 : 1;
         if (aDef !== bDef) return aDef - bDef;
-        return Number(a.stock_disponible_kilos) - Number(b.stock_disponible_kilos);
+        return dispA - dispB;
       });
   }, [productos, busquedaMonitor, filtroMonitor]);
 
@@ -226,8 +253,9 @@ export function IngresoLotesClient({
 
   const handleSeleccionarParaProducir = (prod: ProductoProduccionItem) => {
     setSelectedProductoId(prod.id_producto);
-    const faltante = Math.abs(Number(prod.stock_disponible_kilos));
-    const esDeficitReal = Number(prod.stock_disponible_kilos) <= 0;
+    const disponibleKg = calcularDisponibleKg(prod);
+    const faltante = Math.abs(disponibleKg);
+    const esDeficitReal = disponibleKg <= 0;
 
     if (esProductoPorUnidad(prod)) {
       const pesoU = getPesoUnidadKg(prod);
@@ -358,24 +386,28 @@ export function IngresoLotesClient({
           stockActual + kilosNumericos
         ).toFixed(3)
       );
-      const nuevoDisponible = Number(
+      const nuevoComprometido = Number(
         (
-          resultado.data.saldo_disponible_kilos ??
-          nuevoFisico - Number(productoSeleccionado.stock_comprometido_kilos)
+          resultado.data.stock_comprometido_kilos ??
+          productoSeleccionado.stock_comprometido_kilos ??
+          0
         ).toFixed(3)
       );
-
-      setProductos((prev) =>
-        prev.map((item) =>
-          item.id_producto === productoSeleccionado.id_producto
-            ? {
-              ...item,
-              stock_fisico_kilos: nuevoFisico,
-              stock_disponible_kilos: nuevoDisponible,
-            }
-            : item
-        )
+      const nuevoDisponible = Number(
+        (nuevoFisico - nuevoComprometido).toFixed(3)
       );
+
+      setStockOverrides((prev) => ({
+        base: initialProductos,
+        byId: {
+          ...(prev.base === initialProductos ? prev.byId : {}),
+          [productoSeleccionado.id_producto]: {
+            stock_fisico_kilos: nuevoFisico,
+            stock_comprometido_kilos: nuevoComprometido,
+            stock_disponible_kilos: nuevoDisponible,
+          },
+        },
+      }));
 
       setCodigoLote(generarCodigoLoteTimestamp(fechaHoyBolivia));
       setFechaElaboracion(fechaHoyBolivia);
@@ -655,13 +687,12 @@ export function IngresoLotesClient({
           ) : (
             <div className="space-y-3.5">
               {productosMonitorFiltrados.map((prod) => {
-                const esDeficit = Number(prod.stock_disponible_kilos) <= 0;
+                const disponibleKg = calcularDisponibleKg(prod);
+                const esDeficit = disponibleKg <= 0;
                 const sinStock =
                   Number(prod.stock_fisico_kilos) === 0 &&
                   Number(prod.stock_comprometido_kilos) === 0;
-                const kilosFaltantes = Math.abs(
-                  Number(prod.stock_disponible_kilos)
-                );
+                const kilosFaltantes = Math.abs(disponibleKg);
                 const isSelected = prod.id_producto === selectedProductoId;
                 const esUnidad = esProductoPorUnidad(prod);
                 const pesoUnidadGr = Math.round(getPesoUnidadKg(prod) * 1000);
@@ -754,7 +785,7 @@ export function IngresoLotesClient({
                             CUBIERTO
                           </span>
                           <span className="font-mono text-xs font-black tabular-nums text-emerald-900">
-                            +{formatKg(Number(prod.stock_disponible_kilos))} kg
+                            +{formatKg(disponibleKg)} kg
                             disp.
                           </span>
                         </div>

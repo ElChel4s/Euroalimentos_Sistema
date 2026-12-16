@@ -135,10 +135,14 @@ export function ProductoProduccionSelectorModal({
           ) : (
             filtrados.map((prod) => {
               const isSelected = prod.id_producto === selectedId;
-              const enDeficit = Number(prod.stock_disponible_kilos) <= 0;
-              const deficitPreventa = Math.abs(
-                Number(prod.stock_disponible_kilos)
+              const disponibleKg = Number(
+                (
+                  Number(prod.stock_fisico_kilos ?? 0) -
+                  Number(prod.stock_comprometido_kilos ?? 0)
+                ).toFixed(3)
               );
+              const enDeficit = disponibleKg <= 0;
+              const deficitPreventa = Math.abs(disponibleKg);
               const esUnidad =
                 String(prod.unidad_medida ?? 'KILO').toUpperCase() === 'UNIDAD';
               const pesoUnidadGr = Math.round(

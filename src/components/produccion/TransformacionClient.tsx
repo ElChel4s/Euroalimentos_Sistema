@@ -56,24 +56,53 @@ export function TransformacionClient({
 }: TransformacionClientProps) {
   const router = useRouter();
 
-  const [listaGranel, setListaGranel] =
-    useState<ProductoProduccionItem[]>(productosGranel);
-  const [listaVacio, setListaVacio] =
-    useState<ProductoProduccionItem[]>(productosVacio);
-  const [prevProductosGranel, setPrevProductosGranel] =
-    useState<ProductoProduccionItem[]>(productosGranel);
-  const [prevProductosVacio, setPrevProductosVacio] =
-    useState<ProductoProduccionItem[]>(productosVacio);
+  const [granelOverrides, setGranelOverrides] = useState<{
+    base: ProductoProduccionItem[];
+    byId: Record<
+      number,
+      {
+        stock_fisico_kilos: number;
+        stock_comprometido_kilos: number;
+        stock_disponible_kilos: number;
+      }
+    >;
+  }>({ base: productosGranel, byId: {} });
 
-  if (productosGranel !== prevProductosGranel) {
-    setPrevProductosGranel(productosGranel);
-    setListaGranel(productosGranel);
-  }
+  const [vacioOverrides, setVacioOverrides] = useState<{
+    base: ProductoProduccionItem[];
+    byId: Record<
+      number,
+      {
+        stock_fisico_kilos: number;
+        stock_comprometido_kilos: number;
+        stock_disponible_kilos: number;
+      }
+    >;
+  }>({ base: productosVacio, byId: {} });
 
-  if (productosVacio !== prevProductosVacio) {
-    setPrevProductosVacio(productosVacio);
-    setListaVacio(productosVacio);
-  }
+  const listaGranel = useMemo(() => {
+    const activeOverrides =
+      granelOverrides.base === productosGranel ? granelOverrides.byId : {};
+    if (Object.keys(activeOverrides).length === 0) {
+      return productosGranel;
+    }
+    return productosGranel.map((item) => {
+      const override = activeOverrides[item.id_producto];
+      return override ? { ...item, ...override } : item;
+    });
+  }, [productosGranel, granelOverrides]);
+
+  const listaVacio = useMemo(() => {
+    const activeOverrides =
+      vacioOverrides.base === productosVacio ? vacioOverrides.byId : {};
+    if (Object.keys(activeOverrides).length === 0) {
+      return productosVacio;
+    }
+    return productosVacio.map((item) => {
+      const override = activeOverrides[item.id_producto];
+      return override ? { ...item, ...override } : item;
+    });
+  }, [productosVacio, vacioOverrides]);
 
   const [idOrigen, setIdOrigen] = useState<number>(
     productosGranel[0]?.id_producto ?? 0
@@ -142,12 +171,20 @@ export function TransformacionClient({
       !destinoSuperaOrigen &&
       porcentajeMerma > perfilProduccion.tolerancia_merma_max_pct;
 
+    const disponibleDestino = productoDestino
+      ? Number(
+          (
+            Number(productoDestino.stock_fisico_kilos ?? 0) -
+            Number(productoDestino.stock_comprometido_kilos ?? 0)
+          ).toFixed(3)
+        )
+      : 0;
+
     const enDeficitDestino =
-      productoDestino !== null &&
-      Number(productoDestino.stock_disponible_kilos) <= 0;
+      productoDestino !== null && disponibleDestino <= 0;
 
     const deficitPreventaDestino = productoDestino
-      ? Math.abs(Number(productoDestino.stock_disponible_kilos))
+      ? Math.abs(disponibleDestino)
       : 0;
 
     const formularioValido =
@@ -231,43 +268,47 @@ export function TransformacionClient({
           Number(productoDestino.stock_fisico_kilos) + kilosDestino
         ).toFixed(3)
       );
-      const saldoDispOrigen = Number(
+      const compOrigen = Number(
         (
-          resultado.data.saldo_disponible_origen ??
-          saldoNuevoOrigen - Number(productoOrigen.stock_comprometido_kilos)
+          resultado.data.stock_comprometido_origen ??
+          productoOrigen.stock_comprometido_kilos ??
+          0
         ).toFixed(3)
       );
-      const saldoDispDestino = Number(
+      const compDestino = Number(
         (
-          resultado.data.saldo_disponible_destino ??
-          saldoNuevoDestino - Number(productoDestino.stock_comprometido_kilos)
+          resultado.data.stock_comprometido_destino ??
+          productoDestino.stock_comprometido_kilos ??
+          0
         ).toFixed(3)
       );
+      const saldoDispOrigen = Number((saldoNuevoOrigen - compOrigen).toFixed(3));
+      const saldoDispDestino = Number((saldoNuevoDestino - compDestino).toFixed(3));
       const mermaReal = Number(resultado.data.merma_kilos.toFixed(3));
 
-      setListaGranel((prev) =>
-        prev.map((item) =>
-          item.id_producto === productoOrigen.id_producto
-            ? {
-              ...item,
-              stock_fisico_kilos: saldoNuevoOrigen,
-              stock_disponible_kilos: saldoDispOrigen,
-            }
-            : item
-        )
-      );
+      setGranelOverrides((prev) => ({
+        base: productosGranel,
+        byId: {
+          ...(prev.base === productosGranel ? prev.byId : {}),
+          [productoOrigen.id_producto]: {
+            stock_fisico_kilos: saldoNuevoOrigen,
+            stock_comprometido_kilos: compOrigen,
+            stock_disponible_kilos: saldoDispOrigen,
+          },
+        },
+      }));
 
-      setListaVacio((prev) =>
-        prev.map((item) =>
-          item.id_producto === productoDestino.id_producto
-            ? {
-              ...item,
-              stock_fisico_kilos: saldoNuevoDestino,
-              stock_disponible_kilos: saldoDispDestino,
-            }
-            : item
-        )
-      );
+      setVacioOverrides((prev) => ({
+        base: productosVacio,
+        byId: {
+          ...(prev.base === productosVacio ? prev.byId : {}),
+          [productoDestino.id_producto]: {
+            stock_fisico_kilos: saldoNuevoDestino,
+            stock_comprometido_kilos: compDestino,
+            stock_disponible_kilos: saldoDispDestino,
+          },
+        },
+      }));
 
       setFeedbackBanner({
         tipo: 'exito',

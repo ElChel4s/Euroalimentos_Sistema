@@ -7,6 +7,10 @@ import type {
 import { TransformacionClient } from '@/components/produccion/TransformacionClient';
 import { ModuleLoadingSkeleton } from '@/components/ui/ModuleLoadingSkeleton';
 import { requireRolesUsuario } from '@/lib/auth/session';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type { FormatoProductoEnum, UnidadMedidaEnum } from '@/types/database.types';
 
@@ -26,15 +30,26 @@ async function TransformacionContent() {
   const usuario = await requireRolesUsuario(['PRODUCCION', 'ADMINISTRADOR']);
 
   const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
 
-  const { data, error } = await supabase
-    .from('productos')
-    .select(
-      'id_producto, codigo_sku, nombre_producto, formato, unidad_medida, peso_unidad_kilos, stock_fisico_kilos, stock_comprometido_kilos, stock_disponible_kilos'
-    )
-    .eq('activo', true)
-    .in('formato', ['GRANEL', 'VACIO'])
-    .order('nombre_producto', { ascending: true });
+  const [productosRes, pedidosPendientesRes] = await Promise.all([
+    dbClient
+      .from('productos')
+      .select(
+        'id_producto, codigo_sku, nombre_producto, formato, unidad_medida, peso_unidad_kilos, stock_fisico_kilos, stock_comprometido_kilos, stock_disponible_kilos'
+      )
+      .eq('activo', true)
+      .in('formato', ['GRANEL', 'VACIO'])
+      .order('nombre_producto', { ascending: true }),
+    dbClient
+      .from('pedidos')
+      .select('id_pedido, detalle_pedidos(id_producto, kilos_estimados)')
+      .eq('estado', 'PENDIENTE'),
+  ]);
+
+  const { data, error } = productosRes;
 
   if (error) {
     return (
@@ -51,22 +66,52 @@ async function TransformacionContent() {
     );
   }
 
+  const comprometidoPorProducto = new Map<number, number>();
+  const tienePedidosPendientesOk = !pedidosPendientesRes.error;
+  if (tienePedidosPendientesOk) {
+    for (const ped of (pedidosPendientesRes.data ?? []) as {
+      id_pedido: number;
+      detalle_pedidos:
+        | { id_producto: number; kilos_estimados: number }[]
+        | null;
+    }[]) {
+      for (const det of ped.detalle_pedidos ?? []) {
+        const idProd = Number(det.id_producto);
+        const kilosEst = Number(det.kilos_estimados ?? 0);
+        if (idProd > 0 && Number.isFinite(kilosEst) && kilosEst > 0) {
+          comprometidoPorProducto.set(
+            idProd,
+            Number(
+              ((comprometidoPorProducto.get(idProd) ?? 0) + kilosEst).toFixed(3)
+            )
+          );
+        }
+      }
+    }
+  }
+
   const rows = (data ?? []) as ProductoTransformacionRow[];
-  const productosNormalizados: ProductoProduccionItem[] = rows.map((row) => ({
-    id_producto: row.id_producto,
-    codigo_sku: row.codigo_sku,
-    nombre_producto: row.nombre_producto,
-    formato: row.formato,
-    unidad_medida: row.unidad_medida ?? 'KILO',
-    peso_unidad_kilos: Number(row.peso_unidad_kilos ?? 1),
-    stock_fisico_kilos: Number(row.stock_fisico_kilos ?? 0),
-    stock_comprometido_kilos: Number(row.stock_comprometido_kilos ?? 0),
-    stock_disponible_kilos: Number(
-      row.stock_disponible_kilos ??
-        Number(row.stock_fisico_kilos ?? 0) -
-          Number(row.stock_comprometido_kilos ?? 0)
-    ),
-  }));
+  const productosNormalizados: ProductoProduccionItem[] = rows.map((row) => {
+    const stockFisico = Number(row.stock_fisico_kilos ?? 0);
+    const stockComprometido = tienePedidosPendientesOk
+      ? Number((comprometidoPorProducto.get(row.id_producto) ?? 0).toFixed(3))
+      : Number(row.stock_comprometido_kilos ?? 0);
+    const stockDisponible = Number(
+      (stockFisico - stockComprometido).toFixed(3)
+    );
+
+    return {
+      id_producto: row.id_producto,
+      codigo_sku: row.codigo_sku,
+      nombre_producto: row.nombre_producto,
+      formato: row.formato,
+      unidad_medida: row.unidad_medida ?? 'KILO',
+      peso_unidad_kilos: Number(row.peso_unidad_kilos ?? 1),
+      stock_fisico_kilos: stockFisico,
+      stock_comprometido_kilos: stockComprometido,
+      stock_disponible_kilos: stockDisponible,
+    };
+  });
 
   const productosGranel = productosNormalizados
     .filter((p) => p.formato === 'GRANEL')

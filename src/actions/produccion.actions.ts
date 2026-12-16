@@ -2,6 +2,10 @@
 
 import { revalidatePath } from 'next/cache';
 import { getUsuarioConPerfilActivo } from '@/lib/auth/session';
+import {
+  createSupabaseAdminClient,
+  hasSupabaseAdminEnv,
+} from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
 export interface RegistrarLoteProduccionInput {
@@ -15,8 +19,10 @@ export interface RegistrarLoteProduccionInput {
 export interface RegistrarLoteProduccionData {
   id_lote: number;
   id_movimiento: number;
+  nuevoSaldoKilos: number;
   saldo_nuevo: number;
   saldo_nuevo_kilos: number;
+  stock_comprometido_kilos: number;
   saldo_disponible_kilos: number;
 }
 
@@ -126,23 +132,54 @@ export async function registrarLoteProduccionAction(
   const idLote = Number(raw.id_lote ?? 0);
   const idMovimiento = Number(raw.id_movimiento ?? 0);
 
-  // Consultar el stock actualizado real en `productos` para evitar desfase por nombre de clave del RPC
-  const { data: prodActualizado } = await supabase
-    .from('productos')
-    .select(
-      'stock_fisico_kilos, stock_comprometido_kilos, stock_disponible_kilos'
-    )
-    .eq('id_producto', input.id_producto)
-    .maybeSingle();
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
+
+  // Consultar el stock actualizado real en `productos` y el comprometido real de pedidos PENDIENTE
+  const [prodActualizadoRes, pendientesProdRes] = await Promise.all([
+    dbClient
+      .from('productos')
+      .select(
+        'stock_fisico_kilos, stock_comprometido_kilos, stock_disponible_kilos'
+      )
+      .eq('id_producto', input.id_producto)
+      .maybeSingle(),
+    dbClient
+      .from('pedidos')
+      .select('id_pedido, detalle_pedidos!inner(id_producto, kilos_estimados)')
+      .eq('estado', 'PENDIENTE')
+      .eq('detalle_pedidos.id_producto', input.id_producto),
+  ]);
+
+  const prodActualizado = prodActualizadoRes.data;
+
+  let stockComprometidoReal = Number(
+    prodActualizado?.stock_comprometido_kilos ?? 0
+  );
+  if (!pendientesProdRes.error) {
+    let sumComp = 0;
+    for (const ped of (pendientesProdRes.data ?? []) as {
+      id_pedido: number;
+      detalle_pedidos:
+        | { id_producto: number; kilos_estimados: number }[]
+        | null;
+    }[]) {
+      for (const det of ped.detalle_pedidos ?? []) {
+        if (Number(det.id_producto) === input.id_producto) {
+          sumComp += Number(det.kilos_estimados ?? 0);
+        }
+      }
+    }
+    stockComprometidoReal = Number(sumComp.toFixed(3));
+  }
 
   const saldoRpcRaw =
-    raw.saldo_nuevo_kilos ?? raw.saldo_nuevo ?? prodActualizado?.stock_fisico_kilos;
+    raw.saldo_nuevo_kilos ??
+    raw.saldo_nuevo ??
+    prodActualizado?.stock_fisico_kilos;
   const saldoNuevo = Number(
     prodActualizado?.stock_fisico_kilos ?? saldoRpcRaw ?? 0
-  );
-  const saldoDisponible = Number(
-    prodActualizado?.stock_disponible_kilos ??
-      saldoNuevo - Number(prodActualizado?.stock_comprometido_kilos ?? 0)
   );
 
   revalidatePath('/produccion/lotes');
@@ -150,21 +187,28 @@ export async function registrarLoteProduccionAction(
   revalidatePath('/produccion/historial');
   revalidatePath('/despacho');
   revalidatePath('/vendedor/nueva-venta');
+  revalidatePath('/admin/nueva-venta');
+  revalidatePath('/admin/kardex');
 
   const saldoFisicoFinal = Number.isFinite(saldoNuevo)
     ? Number(saldoNuevo.toFixed(3))
     : 0;
-  const saldoDisponibleFinal = Number.isFinite(saldoDisponible)
-    ? Number(saldoDisponible.toFixed(3))
-    : saldoFisicoFinal;
+  const stockComprometidoFinal = Number.isFinite(stockComprometidoReal)
+    ? Number(stockComprometidoReal.toFixed(3))
+    : 0;
+  const saldoDisponibleFinal = Number(
+    (saldoFisicoFinal - stockComprometidoFinal).toFixed(3)
+  );
 
   return {
     ok: true,
     data: {
       id_lote: Number.isFinite(idLote) ? idLote : 0,
       id_movimiento: Number.isFinite(idMovimiento) ? idMovimiento : 0,
+      nuevoSaldoKilos: saldoFisicoFinal,
       saldo_nuevo: saldoFisicoFinal,
       saldo_nuevo_kilos: saldoFisicoFinal,
+      stock_comprometido_kilos: stockComprometidoFinal,
       saldo_disponible_kilos: saldoDisponibleFinal,
     },
   };
@@ -181,10 +225,13 @@ export interface RegistrarTransformacionInventarioInput {
 export interface RegistrarTransformacionInventarioData {
   id_transformacion: number;
   merma_kilos: number;
+  nuevoSaldoKilos: number;
   saldo_nuevo_origen: number;
   saldo_nuevo_destino: number;
   saldo_origen_nuevo: number;
   saldo_destino_nuevo: number;
+  stock_comprometido_origen: number;
+  stock_comprometido_destino: number;
   saldo_disponible_origen: number;
   saldo_disponible_destino: number;
 }
@@ -292,13 +339,46 @@ export async function registrarTransformacionInventarioAction(
     raw.merma_kilos ?? Number((kilosOrigen - kilosDestino).toFixed(3))
   );
 
-  // Consultar stock actualizado real de origen y destino para sincronización inmediata
-  const { data: prodsActualizados } = await supabase
-    .from('productos')
-    .select(
-      'id_producto, stock_fisico_kilos, stock_comprometido_kilos, stock_disponible_kilos'
-    )
-    .in('id_producto', [input.id_producto_origen, input.id_producto_destino]);
+  const dbClient = hasSupabaseAdminEnv()
+    ? createSupabaseAdminClient()
+    : supabase;
+
+  // Consultar stock actualizado real de origen/destino y comprometido de pedidos PENDIENTE
+  const [prodsActualizadosRes, pendientesTransfRes] = await Promise.all([
+    dbClient
+      .from('productos')
+      .select(
+        'id_producto, stock_fisico_kilos, stock_comprometido_kilos, stock_disponible_kilos'
+      )
+      .in('id_producto', [input.id_producto_origen, input.id_producto_destino]),
+    dbClient
+      .from('pedidos')
+      .select('id_pedido, detalle_pedidos!inner(id_producto, kilos_estimados)')
+      .eq('estado', 'PENDIENTE')
+      .in('detalle_pedidos.id_producto', [
+        input.id_producto_origen,
+        input.id_producto_destino,
+      ]),
+  ]);
+
+  const prodsActualizados = prodsActualizadosRes.data;
+  const compMap = new Map<number, number>();
+  if (!pendientesTransfRes.error) {
+    for (const ped of (pendientesTransfRes.data ?? []) as {
+      id_pedido: number;
+      detalle_pedidos:
+        | { id_producto: number; kilos_estimados: number }[]
+        | null;
+    }[]) {
+      for (const det of ped.detalle_pedidos ?? []) {
+        const idP = Number(det.id_producto);
+        compMap.set(
+          idP,
+          Number(((compMap.get(idP) ?? 0) + Number(det.kilos_estimados ?? 0)).toFixed(3))
+        );
+      }
+    }
+  }
 
   const rowOrigen = (prodsActualizados ?? []).find(
     (p) => Number(p.id_producto) === input.id_producto_origen
@@ -320,20 +400,20 @@ export async function registrarTransformacionInventarioAction(
       0
   );
 
-  const saldoDispOrigen = Number(
-    rowOrigen?.stock_disponible_kilos ??
-      saldoOrigenNum - Number(rowOrigen?.stock_comprometido_kilos ?? 0)
-  );
-  const saldoDispDestino = Number(
-    rowDestino?.stock_disponible_kilos ??
-      saldoDestinoNum - Number(rowDestino?.stock_comprometido_kilos ?? 0)
-  );
+  const compOrigen = !pendientesTransfRes.error
+    ? (compMap.get(input.id_producto_origen) ?? 0)
+    : Number(rowOrigen?.stock_comprometido_kilos ?? 0);
+  const compDestino = !pendientesTransfRes.error
+    ? (compMap.get(input.id_producto_destino) ?? 0)
+    : Number(rowDestino?.stock_comprometido_kilos ?? 0);
 
   revalidatePath('/produccion/transformacion');
   revalidatePath('/produccion/lotes');
   revalidatePath('/produccion/historial');
   revalidatePath('/despacho');
   revalidatePath('/vendedor/nueva-venta');
+  revalidatePath('/admin/nueva-venta');
+  revalidatePath('/admin/kardex');
 
   const origenFinal = Number.isFinite(saldoOrigenNum)
     ? Number(saldoOrigenNum.toFixed(3))
@@ -341,6 +421,8 @@ export async function registrarTransformacionInventarioAction(
   const destinoFinal = Number.isFinite(saldoDestinoNum)
     ? Number(saldoDestinoNum.toFixed(3))
     : 0;
+  const saldoDispOrigen = Number((origenFinal - compOrigen).toFixed(3));
+  const saldoDispDestino = Number((destinoFinal - compDestino).toFixed(3));
 
   return {
     ok: true,
@@ -351,16 +433,15 @@ export async function registrarTransformacionInventarioAction(
       merma_kilos: Number.isFinite(mermaKilos)
         ? Number(mermaKilos.toFixed(3))
         : 0,
+      nuevoSaldoKilos: destinoFinal,
       saldo_nuevo_origen: origenFinal,
       saldo_nuevo_destino: destinoFinal,
       saldo_origen_nuevo: origenFinal,
       saldo_destino_nuevo: destinoFinal,
-      saldo_disponible_origen: Number.isFinite(saldoDispOrigen)
-        ? Number(saldoDispOrigen.toFixed(3))
-        : origenFinal,
-      saldo_disponible_destino: Number.isFinite(saldoDispDestino)
-        ? Number(saldoDispDestino.toFixed(3))
-        : destinoFinal,
+      stock_comprometido_origen: compOrigen,
+      stock_comprometido_destino: compDestino,
+      saldo_disponible_origen: saldoDispOrigen,
+      saldo_disponible_destino: saldoDispDestino,
     },
   };
 }

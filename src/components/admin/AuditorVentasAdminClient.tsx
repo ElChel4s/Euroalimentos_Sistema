@@ -36,7 +36,12 @@ import {
 import {
   anularPedidoPorReboteAction,
   editarPedidoAdminAction,
+  registrarCobroPedidoAdminAction,
 } from '@/actions/admin.actions';
+import {
+  formatearAjusteRedondeoBs,
+  redondearComercialBs,
+} from '@/lib/moneda';
 import {
   exportarHistorialCobrosExcel,
   type HistorialCobrosExcelRow,
@@ -298,6 +303,18 @@ function esPedidoEntregado(pedido: PedidoAuditoriaAdmin): boolean {
   );
 }
 
+function esPedidoPorCobrarAdmin(pedido: PedidoAuditoriaAdmin): boolean {
+  if (pedido.estado === 'ANULADO') return false;
+  const cobro: EstadoCobro = pedido.estado_cobro ?? 'PENDIENTE';
+  if (cobro === 'EFECTIVO' || cobro === 'QR') return false;
+  return (
+    cobro === 'PENDIENTE' ||
+    cobro === 'POR_COBRAR' ||
+    pedido.modalidad_venta === 'CREDITO' ||
+    pedido.tipo_venta === 'CREDITO'
+  );
+}
+
 interface ResumenPedido {
   kgEstimados: number;
   kgRealesTotales: number;
@@ -538,6 +555,19 @@ export function AuditorVentasAdminClient({
   const [procesandoAnulacion, setProcesandoAnulacion] =
     useState<boolean>(false);
   const [errorAnulacion, setErrorAnulacion] = useState<string | null>(null);
+
+  // Modal Registrar Cobro (liquidar cuentas por cobrar / pendientes)
+  const [pedidoCobrar, setPedidoCobrar] =
+    useState<PedidoAuditoriaAdmin | null>(null);
+  const [fechaPagoCobro, setFechaPagoCobro] = useState<string>('');
+  const [metodoPagoCobro, setMetodoPagoCobro] = useState<'EFECTIVO' | 'QR'>(
+    'EFECTIVO'
+  );
+  const [montoCobroInput, setMontoCobroInput] = useState<string>('');
+  const [obsCobroInput, setObsCobroInput] = useState<string>('');
+  const [guardandoCobro, setGuardandoCobro] = useState<boolean>(false);
+  const [errorCobro, setErrorCobro] = useState<string | null>(null);
+
   const [toastFeedback, setToastFeedback] = useState<string | null>(null);
 
   const hoyBolivia = useMemo(
@@ -662,6 +692,7 @@ export function AuditorVentasAdminClient({
     let pendientes = 0;
     let despachadosSinEntrega = 0;
     let entregados = 0;
+    let despachadosOEntregadosTodos = 0;
     let anulados = 0;
 
     for (const p of pedidosTrasCobroYBusqueda) {
@@ -699,28 +730,45 @@ export function AuditorVentasAdminClient({
         continue;
       }
 
-      // DESPACHADO / ENTREGADO filtran estrictamente por fecha_despacho
-      if (
-        !coincideFechaBolivia(
-          p.fecha_despacho,
-          filtroFecha,
-          fechaExacta,
-          hoyBolivia,
-          ayerBolivia,
-          hace7DiasBolivia
-        )
-      ) {
-        continue;
+      // DESPACHADO / ENTREGADO: fecha_despacho o fecha de cobro/entrega
+      const coincideDespacho = coincideFechaBolivia(
+        p.fecha_despacho,
+        filtroFecha,
+        fechaExacta,
+        hoyBolivia,
+        ayerBolivia,
+        hace7DiasBolivia
+      );
+      const esCobrado =
+        p.estado_cobro === 'EFECTIVO' || p.estado_cobro === 'QR';
+      const coincideCobroEntrega = coincideFechaBolivia(
+        p.fecha_entrega ?? p.fecha_despacho,
+        filtroFecha,
+        fechaExacta,
+        hoyBolivia,
+        ayerBolivia,
+        hace7DiasBolivia
+      );
+
+      if (esPedidoEntregado(p)) {
+        if (coincideCobroEntrega) entregados += 1;
+      } else if (coincideDespacho) {
+        despachadosSinEntrega += 1;
       }
 
-      if (esPedidoEntregado(p)) entregados += 1;
-      else despachadosSinEntrega += 1;
+      const coincideEnTodos =
+        filtroCobro === 'EFECTIVO' || filtroCobro === 'QR'
+          ? coincideCobroEntrega
+          : coincideDespacho || (esCobrado && coincideCobroEntrega);
+      if (coincideEnTodos) {
+        despachadosOEntregadosTodos += 1;
+      }
     }
 
     const totalVistaTodos =
       filtroFecha === 'TODOS'
-        ? pendientes + despachadosSinEntrega + entregados + anulados
-        : despachadosSinEntrega + entregados + anulados;
+        ? pendientes + despachadosOEntregadosTodos + anulados
+        : despachadosOEntregadosTodos + anulados;
 
     return {
       TODOS: totalVistaTodos,
@@ -731,6 +779,7 @@ export function AuditorVentasAdminClient({
     };
   }, [
     pedidosTrasCobroYBusqueda,
+    filtroCobro,
     filtroFecha,
     fechaExacta,
     hoyBolivia,
@@ -773,23 +822,38 @@ export function AuditorVentasAdminClient({
         );
       }
 
-      // DESPACHADO o ENTREGADO -> siempre por fecha_despacho
-      if (
-        !coincideFechaBolivia(
-          p.fecha_despacho,
-          filtroFecha,
-          fechaExacta,
-          hoyBolivia,
-          ayerBolivia,
-          hace7DiasBolivia
-        )
-      ) {
-        return false;
-      }
+      // DESPACHADO o ENTREGADO -> fecha_despacho, o fecha_entrega si se filtran cobros/entregas
+      const coincideDespacho = coincideFechaBolivia(
+        p.fecha_despacho,
+        filtroFecha,
+        fechaExacta,
+        hoyBolivia,
+        ayerBolivia,
+        hace7DiasBolivia
+      );
+      const esCobrado =
+        p.estado_cobro === 'EFECTIVO' || p.estado_cobro === 'QR';
+      const coincideCobroEntrega = coincideFechaBolivia(
+        p.fecha_entrega ?? p.fecha_despacho,
+        filtroFecha,
+        fechaExacta,
+        hoyBolivia,
+        ayerBolivia,
+        hace7DiasBolivia
+      );
 
-      if (filtroEstado === 'ENTREGADO') return esPedidoEntregado(p);
-      if (filtroEstado === 'DESPACHADO') return !esPedidoEntregado(p);
-      return filtroEstado === 'TODOS';
+      if (filtroEstado === 'ENTREGADO') {
+        return esPedidoEntregado(p) && coincideCobroEntrega;
+      }
+      if (filtroEstado === 'DESPACHADO') {
+        return !esPedidoEntregado(p) && coincideDespacho;
+      }
+      if (filtroEstado !== 'TODOS') return false;
+
+      if (filtroCobro === 'EFECTIVO' || filtroCobro === 'QR') {
+        return coincideCobroEntrega;
+      }
+      return coincideDespacho || (esCobrado && coincideCobroEntrega);
     });
 
     return [...lista].sort((a, b) => {
@@ -806,6 +870,7 @@ export function AuditorVentasAdminClient({
   }, [
     pedidosTrasCobroYBusqueda,
     filtroEstado,
+    filtroCobro,
     filtroFecha,
     fechaExacta,
     hoyBolivia,
@@ -828,10 +893,24 @@ export function AuditorVentasAdminClient({
     for (const p of pedidosFiltrados) {
       if (p.estado === 'ANULADO') continue;
 
-      ordenesActivas += 1;
       const res = calcularResumenPedido(p);
-      totalVendidoBs += res.totalBs;
-      totalKilosKg += res.kgEfectivos;
+      const cuentaEnDespachoDelPeriodo =
+        filtroFecha === 'TODOS' ||
+        p.estado === 'PENDIENTE' ||
+        coincideFechaBolivia(
+          p.fecha_despacho,
+          filtroFecha,
+          fechaExacta,
+          hoyBolivia,
+          ayerBolivia,
+          hace7DiasBolivia
+        );
+
+      if (cuentaEnDespachoDelPeriodo) {
+        ordenesActivas += 1;
+        totalVendidoBs += res.totalBs;
+        totalKilosKg += res.kgEfectivos;
+      }
 
       const cobro: EstadoCobro = p.estado_cobro ?? 'PENDIENTE';
       const montoEfectivoOQr =
@@ -839,12 +918,27 @@ export function AuditorVentasAdminClient({
           ? Number(p.monto_cobrado_bs)
           : res.totalBs;
 
+      const cuentaEnCobroDelPeriodo =
+        filtroFecha === 'TODOS' ||
+        coincideFechaBolivia(
+          p.fecha_entrega ?? p.fecha_despacho,
+          filtroFecha,
+          fechaExacta,
+          hoyBolivia,
+          ayerBolivia,
+          hace7DiasBolivia
+        );
+
       if (cobro === 'EFECTIVO') {
-        cobradoEfectivoBs += montoEfectivoOQr;
-        cantEfectivo += 1;
+        if (cuentaEnCobroDelPeriodo) {
+          cobradoEfectivoBs += montoEfectivoOQr;
+          cantEfectivo += 1;
+        }
       } else if (cobro === 'QR') {
-        cobradoQrBs += montoEfectivoOQr;
-        cantQr += 1;
+        if (cuentaEnCobroDelPeriodo) {
+          cobradoQrBs += montoEfectivoOQr;
+          cantQr += 1;
+        }
       } else {
         porCobrarCreditoBs += res.totalBs;
         cantPorCobrar += 1;
@@ -862,7 +956,14 @@ export function AuditorVentasAdminClient({
       porCobrarCreditoBs: Number(porCobrarCreditoBs.toFixed(2)),
       cantPorCobrar,
     };
-  }, [pedidosFiltrados]);
+  }, [
+    pedidosFiltrados,
+    filtroFecha,
+    fechaExacta,
+    hoyBolivia,
+    ayerBolivia,
+    hace7DiasBolivia,
+  ]);
 
   const totalRegistros = pedidosFiltrados.length;
   const totalPaginas = Math.max(1, Math.ceil(totalRegistros / itemsPorPagina));
@@ -1083,6 +1184,86 @@ export function AuditorVentasAdminClient({
     setMotivoRebote('');
     setConfirmacionSegura(false);
     setErrorAnulacion(null);
+  };
+
+  const abrirModalCobro = (pedido: PedidoAuditoriaAdmin) => {
+    const res = calcularResumenPedido(pedido);
+    const { totalRedondeado } = redondearComercialBs(res.totalBs);
+    setPedidoCobrar(pedido);
+    setFechaPagoCobro(hoyBolivia);
+    setMetodoPagoCobro('EFECTIVO');
+    setMontoCobroInput(totalRedondeado.toFixed(2));
+    setObsCobroInput('');
+    setErrorCobro(null);
+  };
+
+  const confirmarRegistrarCobro = async () => {
+    if (!pedidoCobrar || guardandoCobro) return;
+    setErrorCobro(null);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaPagoCobro.trim())) {
+      setErrorCobro('Selecciona una fecha de pago válida.');
+      return;
+    }
+
+    const cleanMonto = montoCobroInput.replace(',', '.').trim();
+    const montoParsed = Number.parseFloat(cleanMonto);
+    if (!Number.isFinite(montoParsed) || montoParsed < 0) {
+      setErrorCobro('Ingresa un monto cobrado válido mayor o igual a 0.00 Bs.');
+      return;
+    }
+
+    setGuardandoCobro(true);
+    try {
+      const resultado = await registrarCobroPedidoAdminAction({
+        id_pedido: pedidoCobrar.id_pedido,
+        fecha_pago: fechaPagoCobro.trim(),
+        metodo_pago: metodoPagoCobro,
+        monto_cobrado_bs: Number(montoParsed.toFixed(2)),
+        observacion: obsCobroInput.trim(),
+      });
+
+      if (!resultado.ok) {
+        setErrorCobro(resultado.error);
+        return;
+      }
+
+      const actualizado: PedidoAuditoriaAdmin = {
+        ...pedidoCobrar,
+        estado_cobro: resultado.data.estado_cobro,
+        monto_cobrado_bs: resultado.data.monto_cobrado_bs,
+        fecha_entrega: resultado.data.fecha_entrega,
+        observacion_entrega: resultado.data.observacion_entrega,
+      };
+
+      setPedidoOverrides((prev) => ({
+        base: pedidos,
+        byId: {
+          ...(prev.base === pedidos ? prev.byId : {}),
+          [actualizado.id_pedido]: actualizado,
+        },
+      }));
+
+      if (pedidoAuditar?.id_pedido === actualizado.id_pedido) {
+        setPedidoAuditar(actualizado);
+      }
+
+      const labelNota =
+        formatNota(pedidoCobrar.nro_nota_venta) ??
+        formatPedidoCode(pedidoCobrar.id_pedido);
+
+      setToastFeedback(
+        `Cobro registrado en ${labelNota}: ${resultado.data.estado_cobro} · ${formatBs(resultado.data.monto_cobrado_bs)} (${formatFechaSoloDia(fechaPagoCobro)}).`
+      );
+      setPedidoCobrar(null);
+      router.refresh();
+    } catch {
+      setErrorCobro(
+        'Ocurrió un error inesperado al registrar el cobro en el servidor.'
+      );
+    } finally {
+      setGuardandoCobro(false);
+    }
   };
 
   const confirmarAnulacionRebote = async () => {
@@ -1777,9 +1958,22 @@ export function AuditorVentasAdminClient({
                         </td>
 
                         <td className="px-4 py-3 align-top">
-                          <div className="flex flex-col items-start gap-1">
+                          <div className="flex flex-col items-start gap-1.5">
                             {renderBadgeEstadoCobro(pedido.estado_cobro, 'sm')}
                             {renderBadgeModalidad(pedido, 'sm')}
+                            {esPedidoPorCobrarAdmin(pedido) && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  abrirModalCobro(pedido);
+                                }}
+                                className="mt-0.5 inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-emerald-700 bg-emerald-600 px-2 py-1 text-[11px] font-black text-white shadow-xs transition hover:bg-emerald-700"
+                              >
+                                <Wallet className="h-3 w-3" />
+                                <span>Registrar Cobro</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1868,10 +2062,23 @@ export function AuditorVentasAdminClient({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {renderBadgeEstadoCobro(pedido.estado_cobro, 'sm')}
                         {renderBadgeModalidad(pedido, 'sm')}
+                        {esPedidoPorCobrarAdmin(pedido) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              abrirModalCobro(pedido);
+                            }}
+                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-emerald-700 bg-emerald-600 px-2.5 py-1 text-[11px] font-black text-white shadow-xs transition hover:bg-emerald-700"
+                          >
+                            <Wallet className="h-3 w-3" />
+                            <span>Registrar Cobro</span>
+                          </button>
+                        )}
                       </div>
                       <div className="text-right font-mono tabular-nums">
                         <div className="text-xs font-bold text-slate-600">
@@ -2126,14 +2333,25 @@ export function AuditorVentasAdminClient({
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 border-t border-slate-200 pt-2.5 sm:col-span-2">
-                  <div className="rounded-lg border border-slate-200 bg-white p-2.5">
-                    <span className="block font-mono text-[10px] font-bold uppercase text-slate-500">
-                      Total Nota
-                    </span>
-                    <strong className="font-mono text-sm font-black tabular-nums text-black">
-                      {formatBs(calcularResumenPedido(pedidoAuditar).totalBs)}
-                    </strong>
-                  </div>
+                  {(() => {
+                    const resAud = calcularResumenPedido(pedidoAuditar);
+                    const redAud = redondearComercialBs(resAud.totalBs);
+                    return (
+                      <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                        <span className="block font-mono text-[10px] font-bold uppercase text-slate-500">
+                          Total a Cobrar
+                        </span>
+                        <strong className="font-mono text-sm font-black tabular-nums text-black">
+                          {formatBs(redAud.totalRedondeado)}
+                        </strong>
+                        {redAud.ajusteRedondeo !== 0 && (
+                          <span className="block font-mono text-[10px] font-bold tabular-nums text-slate-500">
+                            Exacto: {formatBs(redAud.subtotalExacto)}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div className="rounded-lg border border-slate-200 bg-white p-2.5">
                     <span className="block font-mono text-[10px] font-bold uppercase text-slate-500">
                       Cobrado
@@ -2246,11 +2464,54 @@ export function AuditorVentasAdminClient({
                     </tbody>
                   </table>
                 </div>
+                {(() => {
+                  const resAud = calcularResumenPedido(pedidoAuditar);
+                  const redAud = redondearComercialBs(resAud.totalBs);
+                  return (
+                    <div className="space-y-1 border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                      <div className="flex items-center justify-between text-slate-700">
+                        <span className="font-semibold">
+                          Subtotal exacto (Bs.):
+                        </span>
+                        <span className="font-mono font-bold tabular-nums text-black">
+                          {formatBs(redAud.subtotalExacto)}
+                        </span>
+                      </div>
+                      {redAud.ajusteRedondeo !== 0 && (
+                        <div className="flex items-center justify-between text-slate-700">
+                          <span className="font-semibold">Redondeo (Bs.):</span>
+                          <span className="font-mono font-bold tabular-nums text-black">
+                            {formatearAjusteRedondeoBs(redAud.ajusteRedondeo)}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 text-sm">
+                        <span className="font-black uppercase text-black">
+                          Total a Cobrar (Bs.):
+                        </span>
+                        <strong className="font-mono text-base font-black tabular-nums text-[#A30D11]">
+                          {formatBs(redAud.totalRedondeado)}
+                        </strong>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
               <div className="flex flex-wrap items-center gap-2">
+                {esPedidoPorCobrarAdmin(pedidoAuditar) && (
+                  <button
+                    type="button"
+                    onClick={() => abrirModalCobro(pedidoAuditar)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-b-4 border-emerald-950 bg-emerald-600 px-3.5 text-xs font-black uppercase text-white transition hover:bg-emerald-700"
+                  >
+                    <Wallet className="h-4 w-4" />
+                    <span>Registrar Cobro</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() =>
@@ -2791,6 +3052,218 @@ export function AuditorVentasAdminClient({
                 </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          MODAL: REGISTRAR COBRO (LIQUIDAR CUENTAS POR COBRAR EN ADMIN)
+      ==================================================================== */}
+      {pedidoCobrar && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-cobro-admin-titulo"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => !guardandoCobro && setPedidoCobrar(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border-2 border-black bg-white shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b-4 border-[#A30D11] bg-black px-5 py-4 text-white">
+              <div>
+                <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#FFCD00]">
+                  Liquidar Cuenta por Cobrar
+                </span>
+                <h2
+                  id="modal-cobro-admin-titulo"
+                  className="mt-0.5 text-base font-black text-white"
+                >
+                  Registrar Cobro —{' '}
+                  {formatNota(pedidoCobrar.nro_nota_venta)
+                    ? `Nota N° ${formatNota(pedidoCobrar.nro_nota_venta)}`
+                    : `#${formatPedidoCode(pedidoCobrar.id_pedido)}`}
+                </h2>
+                <p className="mt-0.5 text-xs font-semibold text-slate-300">
+                  {pedidoCobrar.clientes.nombre_comercial}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={guardandoCobro}
+                onClick={() => setPedidoCobrar(null)}
+                aria-label="Cerrar modal de cobro"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 overflow-y-auto p-5 text-sm">
+              {errorCobro && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border-2 border-[#A30D11] bg-red-50 p-3 text-xs font-extrabold text-[#A30D11]"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{errorCobro}</span>
+                </div>
+              )}
+
+              {(() => {
+                const resCob = calcularResumenPedido(pedidoCobrar);
+                const redCob = redondearComercialBs(resCob.totalBs);
+                return (
+                  <div className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span className="font-semibold">
+                        Subtotal exacto (Bs.):
+                      </span>
+                      <span className="font-mono font-bold tabular-nums text-black">
+                        {formatBs(redCob.subtotalExacto)}
+                      </span>
+                    </div>
+                    {redCob.ajusteRedondeo !== 0 && (
+                      <div className="flex items-center justify-between text-slate-600">
+                        <span className="font-semibold">Redondeo (Bs.):</span>
+                        <span className="font-mono font-bold tabular-nums text-black">
+                          {formatearAjusteRedondeoBs(redCob.ajusteRedondeo)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between border-t border-slate-200 pt-1 text-sm">
+                      <span className="font-black uppercase text-black">
+                        Total a Cobrar (Bs.):
+                      </span>
+                      <strong className="font-mono font-black tabular-nums text-[#A30D11]">
+                        {formatBs(redCob.totalRedondeado)}
+                      </strong>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* 1. Fecha de pago */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="admin-cobro-fecha-pago"
+                  className="block font-mono text-xs font-black uppercase text-slate-700"
+                >
+                  1. Fecha de Pago
+                </label>
+                <div className="relative">
+                  <Calendar className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#A30D11]" />
+                  <input
+                    id="admin-cobro-fecha-pago"
+                    type="date"
+                    value={fechaPagoCobro}
+                    onChange={(e) => setFechaPagoCobro(e.target.value)}
+                    className="min-h-[46px] w-full rounded-xl border-2 border-slate-300 bg-white pr-3 pl-10 font-mono text-sm font-bold text-black focus:border-black focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* 2. Método de pago */}
+              <div className="space-y-1.5">
+                <span className="block font-mono text-xs font-black uppercase text-slate-700">
+                  2. Método de Pago
+                </span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setMetodoPagoCobro('EFECTIVO')}
+                    className={`touch-manipulation flex min-h-[50px] items-center justify-center gap-2 rounded-xl border-2 px-3 text-xs font-black uppercase transition ${
+                      metodoPagoCobro === 'EFECTIVO'
+                        ? 'border-emerald-700 bg-emerald-600 text-white shadow-sm'
+                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
+                    }`}
+                  >
+                    <Banknote className="h-4 w-4" />
+                    <span>EFECTIVO</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMetodoPagoCobro('QR')}
+                    className={`touch-manipulation flex min-h-[50px] items-center justify-center gap-2 rounded-xl border-2 px-3 text-xs font-black uppercase transition ${
+                      metodoPagoCobro === 'QR'
+                        ? 'border-sky-700 bg-sky-600 text-white shadow-sm'
+                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
+                    }`}
+                  >
+                    <QrCode className="h-4 w-4" />
+                    <span>QR</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 3. Monto cobrado real (Bs.) */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="admin-cobro-monto"
+                  className="block font-mono text-xs font-black uppercase text-slate-700"
+                >
+                  3. Monto Cobrado Real (Bs.)
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 font-mono text-base font-black text-slate-500">
+                    Bs.
+                  </span>
+                  <input
+                    id="admin-cobro-monto"
+                    type="text"
+                    inputMode="decimal"
+                    value={montoCobroInput}
+                    onChange={(e) =>
+                      setMontoCobroInput(e.target.value.replace(/[^0-9.,]/g, ''))
+                    }
+                    className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white pr-3.5 pl-12 text-right font-mono text-xl font-black tabular-nums text-black focus:border-black focus:outline-none"
+                    placeholder="0.00"
+                  />
+                </div>
+              </div>
+
+              {/* 4. Observación opcional */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="admin-cobro-obs"
+                  className="block font-mono text-xs font-black uppercase text-slate-700"
+                >
+                  4. Observación Opcional (Comprobante / Referencia)
+                </label>
+                <textarea
+                  id="admin-cobro-obs"
+                  rows={2}
+                  maxLength={200}
+                  value={obsCobroInput}
+                  onChange={(e) => setObsCobroInput(e.target.value)}
+                  placeholder="Ej. N° comprobante QR 45892 / transferencia Banco Unión..."
+                  className="w-full rounded-xl border-2 border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-black placeholder:text-slate-400 focus:border-black focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5 sm:flex-row sm:justify-between">
+              <button
+                type="button"
+                disabled={guardandoCobro}
+                onClick={() => setPedidoCobrar(null)}
+                className="min-h-[46px] rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-extrabold text-black hover:bg-slate-100"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={guardandoCobro}
+                onClick={confirmarRegistrarCobro}
+                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border-b-4 border-emerald-950 bg-emerald-600 px-5 text-xs font-black uppercase text-white transition hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" />
+                <span>
+                  {guardandoCobro ? 'Guardando cobro...' : 'Confirmar Cobro'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

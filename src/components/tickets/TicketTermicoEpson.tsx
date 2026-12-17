@@ -27,6 +27,10 @@ import type {
   UnidadMedidaEnum,
 } from '@/types/database.types';
 import {
+  formatearAjusteRedondeoBs,
+  redondearComercialBs,
+} from '@/lib/moneda';
+import {
   resolverNombreVendedorTicket,
   VENDEDOR_SIN_ASIGNAR_LABEL,
   type PedidoConVendedorResolvible,
@@ -498,10 +502,12 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
 
   const pesoTotalEntregadoKg = pesoFacturadoKg + pesoCortesiaKg;
 
-  const totalPagarBs = detallesCalculados.reduce(
+  const subtotalExactoRaw = detallesCalculados.reduce(
     (acc, item) => acc + item.subtotalEfectivoBs,
     0
   );
+  const { subtotalExacto, ajusteRedondeo, totalRedondeado: totalPagarBs } =
+    redondearComercialBs(subtotalExactoRaw);
 
   const ticketPreviewSection = (
     <section
@@ -741,9 +747,27 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
                 </strong>
               </div>
 
+              <div className="ticket-row ticket-total-line flex justify-between text-xs font-bold text-black">
+                <span className="font-bold text-black">
+                  Subtotal exacto (Bs.):
+                </span>
+                <span className="font-extrabold tabular-nums text-black">
+                  {formatearBolivianos(subtotalExacto)}
+                </span>
+              </div>
+
+              {ajusteRedondeo !== 0 && (
+                <div className="ticket-row ticket-total-line flex justify-between text-xs font-bold text-black">
+                  <span className="font-bold text-black">Redondeo (Bs.):</span>
+                  <span className="font-extrabold tabular-nums text-black">
+                    {formatearAjusteRedondeoBs(ajusteRedondeo)}
+                  </span>
+                </div>
+              )}
+
               <div className="ticket-total-box my-1.5 flex items-center justify-between gap-2 border-y-2 border-black py-1.5 text-black">
                 <span className="ticket-total-label text-base font-black leading-tight text-black">
-                  Total a pagar (Bs):
+                  Total a Cobrar (Bs.):
                 </span>
                 <span className="ticket-total-amount shrink-0 text-right text-base font-black tracking-tight tabular-nums text-black">
                   {formatearBolivianos(totalPagarBs)}
@@ -925,11 +949,17 @@ export const TicketTermicoEpson: React.FC<TicketTermicoEpsonProps> = ({
                       className="h-4 w-4 text-[#C8102E]"
                       strokeWidth={2}
                     />
-                    <span>Total Cobro</span>
+                    <span>Total a Cobrar</span>
                   </div>
                   <div className="mt-1 font-mono text-lg font-black tabular-nums text-slate-900">
                     Bs. {formatearBolivianos(totalPagarBs)}
                   </div>
+                  {ajusteRedondeo !== 0 && (
+                    <div className="mt-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-500">
+                      Exacto: Bs. {formatearBolivianos(subtotalExacto)} (
+                      {formatearAjusteRedondeoBs(ajusteRedondeo)})
+                    </div>
+                  )}
                 </div>
               </div>
 

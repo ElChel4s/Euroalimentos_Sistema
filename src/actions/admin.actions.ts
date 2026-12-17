@@ -2923,3 +2923,160 @@ export async function desactivarReglaComisionClienteAction(
   return { ok: true };
 }
 
+export interface RegistrarCobroPedidoAdminInput {
+  id_pedido: number;
+  fecha_pago: string;
+  metodo_pago: 'EFECTIVO' | 'QR';
+  monto_cobrado_bs: number;
+  observacion?: string;
+}
+
+export type RegistrarCobroPedidoAdminResult =
+  | {
+      ok: true;
+      data: {
+        id_pedido: number;
+        estado_cobro: 'EFECTIVO' | 'QR';
+        monto_cobrado_bs: number;
+        fecha_entrega: string;
+        observacion_entrega: string | null;
+      };
+    }
+  | { ok: false; error: string };
+
+function obtenerFechaBoliviaActualIso(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/La_Paz',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+/**
+ * Liquida una cuenta por cobrar o nota pendiente directamente desde Administración,
+ * actualizando `estado_cobro` ('EFECTIVO' | 'QR'), `monto_cobrado_bs`, `fecha_entrega`
+ * y `observacion_entrega` en `public.pedidos`.
+ */
+export async function registrarCobroPedidoAdminAction(
+  input: RegistrarCobroPedidoAdminInput
+): Promise<RegistrarCobroPedidoAdminResult> {
+  const actor = await getUsuarioConPerfilActivo();
+  if (!actor || actor.rol !== 'ADMINISTRADOR') {
+    return {
+      ok: false,
+      error: 'Solo un ADMINISTRADOR puede liquidar cobros desde este módulo.',
+    };
+  }
+
+  if (!Number.isInteger(input.id_pedido) || input.id_pedido <= 0) {
+    return { ok: false, error: 'Identificador de pedido inválido.' };
+  }
+
+  const fechaPago = String(input.fecha_pago ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaPago)) {
+    return {
+      ok: false,
+      error: 'Ingresa una fecha de pago válida (AAAA-MM-DD).',
+    };
+  }
+
+  if (input.metodo_pago !== 'EFECTIVO' && input.metodo_pago !== 'QR') {
+    return {
+      ok: false,
+      error: 'Selecciona un método de pago válido: EFECTIVO o QR.',
+    };
+  }
+
+  const montoRaw = Number(input.monto_cobrado_bs);
+  if (!Number.isFinite(montoRaw) || montoRaw < 0) {
+    return {
+      ok: false,
+      error: 'El monto cobrado en Bs. debe ser un número válido mayor o igual a 0.',
+    };
+  }
+  const montoCobrado = Number(montoRaw.toFixed(2));
+
+  const supabase = await createClient();
+  const dbClient = hasSupabaseAdminEnv() ? createAdminClient() : supabase;
+
+  const { data: pedidoRow, error: pedidoErr } = await dbClient
+    .from('pedidos')
+    .select(
+      'id_pedido, estado, estado_cobro, observacion_entrega, modalidad_venta, tipo_venta'
+    )
+    .eq('id_pedido', input.id_pedido)
+    .maybeSingle<{
+      id_pedido: number;
+      estado: string;
+      estado_cobro: string | null;
+      observacion_entrega: string | null;
+      modalidad_venta: string | null;
+      tipo_venta: string | null;
+    }>();
+
+  if (pedidoErr || !pedidoRow) {
+    return {
+      ok: false,
+      error: pedidoErr?.message || 'No se encontró la nota de venta solicitada.',
+    };
+  }
+
+  if (pedidoRow.estado === 'ANULADO') {
+    return {
+      ok: false,
+      error: 'No se puede registrar cobro sobre un pedido ANULADO.',
+    };
+  }
+
+  const hoyBolivia = obtenerFechaBoliviaActualIso();
+  const fechaEntregaIso =
+    fechaPago === hoyBolivia
+      ? new Date().toISOString()
+      : new Date(`${fechaPago}T12:00:00-04:00`).toISOString();
+
+  const [y, m, d] = fechaPago.split('-');
+  const fechaDisplay = `${d}/${m}/${y}`;
+  const obsUsuario = (input.observacion ?? '').trim();
+  const trazaAdmin = `Cobro Admin ${input.metodo_pago} (${fechaDisplay})${
+    obsUsuario ? `: ${obsUsuario}` : ''
+  }`;
+  const prevObs = (pedidoRow.observacion_entrega ?? '').trim();
+  const observacionFinal = prevObs ? `${prevObs} · ${trazaAdmin}` : trazaAdmin;
+
+  const { error: updateErr } = await dbClient
+    .from('pedidos')
+    .update({
+      estado_cobro: input.metodo_pago,
+      monto_cobrado_bs: montoCobrado,
+      fecha_entrega: fechaEntregaIso,
+      observacion_entrega: observacionFinal,
+    })
+    .eq('id_pedido', input.id_pedido);
+
+  if (updateErr) {
+    return {
+      ok: false,
+      error:
+        updateErr.message ||
+        'No se pudo actualizar el registro de cobro en la base de datos.',
+    };
+  }
+
+  revalidatePath('/admin/historial');
+  revalidatePath('/admin/reportes');
+  revalidatePath('/repartidor');
+  revalidatePath('/despacho/historial');
+
+  return {
+    ok: true,
+    data: {
+      id_pedido: input.id_pedido,
+      estado_cobro: input.metodo_pago,
+      monto_cobrado_bs: montoCobrado,
+      fecha_entrega: fechaEntregaIso,
+      observacion_entrega: observacionFinal,
+    },
+  };
+}
+

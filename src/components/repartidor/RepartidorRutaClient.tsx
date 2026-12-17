@@ -29,6 +29,10 @@ import {
   CharcuteriePatternBg,
   PlantCardHeaderStrip,
 } from '@/components/forms/PreventaBrandDecor';
+import {
+  formatearAjusteRedondeoBs,
+  redondearComercialBs,
+} from '@/lib/moneda';
 import type {
   EstadoCobro,
   ModalidadVenta,
@@ -249,6 +253,11 @@ export function RepartidorRutaClient({
     });
   }, [pedidos, filtroRuta, busqueda]);
 
+  const resumenRedondeoActivo = useMemo(() => {
+    if (!pedidoActivo) return null;
+    return redondearComercialBs(pedidoActivo.total_bs);
+  }, [pedidoActivo]);
+
   const abrirSheetEntrega = (pedido: PedidoRepartoItem) => {
     setPedidoActivo(pedido);
     const modInicial: ModalidadVenta =
@@ -266,10 +275,11 @@ export function RepartidorRutaClient({
           : 'EFECTIVO';
     setEstadoCobro(cobroInicial);
 
+    const { totalRedondeado } = redondearComercialBs(pedido.total_bs);
     const montoInicial =
       pedido.monto_cobrado_bs !== null && pedido.monto_cobrado_bs !== undefined
         ? pedido.monto_cobrado_bs
-        : pedido.total_bs;
+        : totalRedondeado;
     setMontoInput(montoInicial.toFixed(2));
     setObservacionInput(pedido.observacion_entrega ?? '');
     setErrorModal(null);
@@ -283,13 +293,15 @@ export function RepartidorRutaClient({
   }, [montoInput]);
 
   const diferenciaDestinoBs = useMemo(() => {
-    if (!pedidoActivo) return 0;
-    const diff = Number((pedidoActivo.total_bs - montoNumerico).toFixed(2));
+    if (!resumenRedondeoActivo) return 0;
+    const diff = Number(
+      (resumenRedondeoActivo.totalRedondeado - montoNumerico).toFixed(2)
+    );
     return diff > 0.009 ? diff : 0;
-  }, [pedidoActivo, montoNumerico]);
+  }, [resumenRedondeoActivo, montoNumerico]);
 
   const handleConfirmarEntrega = async () => {
-    if (!pedidoActivo || guardando) return;
+    if (!pedidoActivo || !resumenRedondeoActivo || guardando) return;
     setErrorModal(null);
 
     const clean = montoInput.replace(',', '.').trim();
@@ -301,7 +313,7 @@ export function RepartidorRutaClient({
 
     const montoFinal = perfilRepartidor.puede_editar_monto_cobrado
       ? Number(parsedMonto.toFixed(2))
-      : pedidoActivo.total_bs;
+      : resumenRedondeoActivo.totalRedondeado;
 
     setGuardando(true);
     try {
@@ -606,9 +618,10 @@ export function RepartidorRutaClient({
           {pedidosFiltrados.map((pedido) => {
             const badgeCobro = getBadgeEstadoCobro(pedido.estado_cobro);
             const yaRegistrado = pedido.fecha_entrega !== null;
+            const redondeoNota = redondearComercialBs(pedido.total_bs);
             const hayDiferencia =
               pedido.monto_cobrado_bs !== null &&
-              pedido.monto_cobrado_bs < pedido.total_bs - 0.009;
+              pedido.monto_cobrado_bs < redondeoNota.totalRedondeado - 0.009;
 
             return (
               <article
@@ -783,11 +796,21 @@ export function RepartidorRutaClient({
                   <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-2">
                     <div>
                       <span className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
-                        Total de la Nota
+                        Total a Cobrar
                       </span>
                       <span className="font-mono text-xl font-black tabular-nums text-slate-950">
-                        {formatBs(pedido.total_bs)}
+                        {formatBs(redondeoNota.totalRedondeado)}
                       </span>
+                      {redondeoNota.ajusteRedondeo !== 0 && (
+                        <span className="block font-mono text-[10px] font-bold tabular-nums text-slate-500">
+                          Exacto: {formatBs(redondeoNota.subtotalExacto)}{' '}
+                          (Redondeo:{' '}
+                          {formatearAjusteRedondeoBs(
+                            redondeoNota.ajusteRedondeo
+                          )}
+                          )
+                        </span>
+                      )}
                       {yaRegistrado && pedido.monto_cobrado_bs !== null && (
                         <span
                           className={`block font-mono text-xs font-extrabold tabular-nums ${
@@ -852,12 +875,36 @@ export function RepartidorRutaClient({
                 >
                   {pedidoActivo.cliente.nombre_comercial}
                 </h2>
-                <p className="text-xs font-semibold text-slate-500">
-                  Total de la nota:{' '}
-                  <strong className="font-mono text-slate-900">
-                    {formatBs(pedidoActivo.total_bs)}
-                  </strong>
-                </p>
+                {resumenRedondeoActivo && (
+                  <div className="mt-2 space-y-0.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between gap-2 text-slate-600">
+                      <span className="font-semibold">
+                        Subtotal exacto (Bs.):
+                      </span>
+                      <span className="font-mono font-bold tabular-nums text-slate-800">
+                        {formatBs(resumenRedondeoActivo.subtotalExacto)}
+                      </span>
+                    </div>
+                    {resumenRedondeoActivo.ajusteRedondeo !== 0 && (
+                      <div className="flex items-center justify-between gap-2 text-slate-600">
+                        <span className="font-semibold">Redondeo (Bs.):</span>
+                        <span className="font-mono font-bold tabular-nums text-slate-800">
+                          {formatearAjusteRedondeoBs(
+                            resumenRedondeoActivo.ajusteRedondeo
+                          )}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-1 text-slate-950">
+                      <span className="font-black uppercase">
+                        Total a Cobrar (Bs.):
+                      </span>
+                      <strong className="font-mono text-sm font-black tabular-nums text-[#C8102E]">
+                        {formatBs(resumenRedondeoActivo.totalRedondeado)}
+                      </strong>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <button
@@ -1004,11 +1051,20 @@ export function RepartidorRutaClient({
                     type="button"
                     disabled={!perfilRepartidor.puede_editar_monto_cobrado}
                     onClick={() =>
-                      setMontoInput(pedidoActivo.total_bs.toFixed(2))
+                      setMontoInput(
+                        (
+                          resumenRedondeoActivo?.totalRedondeado ??
+                          pedidoActivo.total_bs
+                        ).toFixed(2)
+                      )
                     }
                     className="rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
                   >
-                    Total Nota: {pedidoActivo.total_bs.toFixed(2)}
+                    Total a Cobrar:{' '}
+                    {(
+                      resumenRedondeoActivo?.totalRedondeado ??
+                      pedidoActivo.total_bs
+                    ).toFixed(2)}
                   </button>
                 </div>
 
@@ -1045,8 +1101,12 @@ export function RepartidorRutaClient({
                         </span>
                       </p>
                       <p className="mt-0.5 font-medium text-amber-800">
-                        El monto cobrado es menor al total calculado en planta (
-                        {formatBs(pedidoActivo.total_bs)}).
+                        El monto cobrado es menor al total redondeado de la nota (
+                        {formatBs(
+                          resumenRedondeoActivo?.totalRedondeado ??
+                            pedidoActivo.total_bs
+                        )}
+                        ).
                       </p>
                     </div>
                   </div>

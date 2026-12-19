@@ -269,6 +269,7 @@ export function CatalogoAdminClient({
   const [precioInlineValor, setPrecioInlineValor] = useState<string>('');
 
   const [modalProdAbierto, setModalProdAbierto] = useState(false);
+  const [errorModalProd, setErrorModalProd] = useState<string | null>(null);
   const [prodEditando, setProdEditando] =
     useState<ProductoCatalogoAdminRow | null>(null);
   const [formProd, setFormProd] = useState<{
@@ -555,6 +556,7 @@ export function CatalogoAdminClient({
   // ==========================================================================
   const abrirModalNuevoChorizo = () => {
     setProdEditando(null);
+    setErrorModalProd(null);
     setFormProd({
       codigo_sku: '',
       nombre_producto: '',
@@ -574,6 +576,7 @@ export function CatalogoAdminClient({
 
   const abrirModalEditarChorizo = (prod: ProductoCatalogoAdminRow) => {
     setProdEditando(prod);
+    setErrorModalProd(null);
     const catsActuales =
       prod.categorias_ids && prod.categorias_ids.length > 0
         ? prod.categorias_ids
@@ -612,6 +615,7 @@ export function CatalogoAdminClient({
 
   const guardarChorizoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorModalProd(null);
     const precioNum = parseFloat(formProd.precio_kilo_bs);
     const pesoUnidadNum = parseFloat(formProd.peso_unidad_kilos);
     const costoNum = parseFloat(formProd.costo_unitario_bs || '0');
@@ -623,33 +627,37 @@ export function CatalogoAdminClient({
       Number.isNaN(precioNum) ||
       precioNum <= 0
     ) {
-      notificar(
-        'Verifica el SKU, variedad de chorizo y precio válido en Bs.',
-        'warn'
-      );
+      const msg = 'Verifica el SKU, variedad de chorizo y precio válido en Bs.';
+      setErrorModalProd(msg);
+      notificar(msg, 'warn');
       return;
     }
 
     if (Number.isNaN(pesoUnidadNum) || pesoUnidadNum <= 0) {
-      notificar('El peso por unidad debe ser mayor a 0.000 kg.', 'warn');
+      const msg = 'El peso por unidad debe ser mayor a 0.000 kg.';
+      setErrorModalProd(msg);
+      notificar(msg, 'warn');
       return;
     }
 
     if (Number.isNaN(costoNum) || costoNum < 0) {
-      notificar('El costo unitario en Bs. no puede ser negativo.', 'warn');
+      const msg = 'El costo unitario en Bs. no puede ser negativo.';
+      setErrorModalProd(msg);
+      notificar(msg, 'warn');
       return;
     }
 
     if (Number.isNaN(stockMinNum) || stockMinNum < 0) {
-      notificar('El stock mínimo de alerta no puede ser negativo.', 'warn');
+      const msg = 'El stock mínimo de alerta no puede ser negativo.';
+      setErrorModalProd(msg);
+      notificar(msg, 'warn');
       return;
     }
 
     if (formProd.categorias_ids.length === 0) {
-      notificar(
-        'Selecciona al menos una categoría para el producto.',
-        'warn'
-      );
+      const msg = 'Selecciona al menos una categoría para el producto.';
+      setErrorModalProd(msg);
+      notificar(msg, 'warn');
       return;
     }
 
@@ -670,6 +678,7 @@ export function CatalogoAdminClient({
       });
 
       if (!res.ok) {
+        setErrorModalProd(res.error);
         notificar(res.error, 'warn');
         return;
       }
@@ -685,8 +694,26 @@ export function CatalogoAdminClient({
         setProductos((prev) => [res.producto, ...prev]);
         notificar(`Variedad ${res.producto.codigo_sku} agregada al catálogo.`);
       }
+      setErrorModalProd(null);
       setModalProdAbierto(false);
       router.refresh();
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : '';
+      if (/failed to find server action/i.test(errMsg)) {
+        setErrorModalProd('El sistema se actualizó. Recargando...');
+        window.location.reload();
+        return;
+      }
+      const msg = errMsg.trim()
+        ? `No se pudo guardar el producto: ${errMsg}`
+        : 'No se pudo conectar con el servidor para guardar el producto.';
+      setErrorModalProd(msg);
+      notificar(msg, 'warn');
     } finally {
       setGuardandoGlobal(false);
     }
@@ -2547,6 +2574,16 @@ export function CatalogoAdminClient({
               onSubmit={guardarChorizoSubmit}
               className="max-h-[82vh] space-y-4 overflow-y-auto p-5"
             >
+              {errorModalProd && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-xl border-2 border-[#C8102E] bg-red-50 p-3 text-xs font-extrabold text-red-950"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#C8102E]" />
+                  <span>{errorModalProd}</span>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block font-mono text-xs font-bold uppercase text-slate-700">

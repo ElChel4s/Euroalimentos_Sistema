@@ -299,7 +299,7 @@ function esPedidoEntregado(pedido: PedidoAuditoriaAdmin): boolean {
   if (pedido.estado !== 'DESPACHADO') return false;
   return Boolean(
     pedido.fecha_entrega ||
-      (pedido.estado_cobro && pedido.estado_cobro !== 'PENDIENTE')
+    (pedido.estado_cobro && pedido.estado_cobro !== 'PENDIENTE')
   );
 }
 
@@ -1138,10 +1138,10 @@ export function AuditorVentasAdminClient({
             subtotal_bs: esCort
               ? 0
               : Number(
-                  actualizado.subtotal_bs ??
-                    (actualizado.kilos_reales ?? actualizado.kilos_estimados) *
-                      det.precio_unitario_congelado
-                ),
+                actualizado.subtotal_bs ??
+                (actualizado.kilos_reales ?? actualizado.kilos_estimados) *
+                det.precio_unitario_congelado
+              ),
           };
         });
         return {
@@ -1337,9 +1337,28 @@ export function AuditorVentasAdminClient({
       setMotivoRebote('');
       setConfirmacionSegura(false);
       router.refresh();
-    } catch {
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : '';
+      const esDeployDesactualizado =
+        /failed to find server action/i.test(errMsg) ||
+        /\b404\b/.test(errMsg) ||
+        /server action.*not found/i.test(errMsg);
+
+      if (esDeployDesactualizado) {
+        setErrorAnulacion('El sistema se actualizó. Recargando...');
+        window.location.reload();
+        return;
+      }
+
       setErrorAnulacion(
-        'Ocurrió un error inesperado al procesar la anulación por rebote.'
+        errMsg.trim()
+          ? `No se pudo procesar la anulación por rebote: ${errMsg}`
+          : 'No se pudo conectar con el servidor para procesar la anulación por rebote.'
       );
     } finally {
       setProcesandoAnulacion(false);
@@ -1567,17 +1586,15 @@ export function AuditorVentasAdminClient({
                     setFiltroEstado(tab.id);
                     setPaginaActual(1);
                   }}
-                  className={`touch-manipulation inline-flex min-h-[42px] items-center gap-2 rounded-xl border-2 px-3.5 text-xs font-extrabold transition ${
-                    activo ? tab.activeClass : tab.inactiveClass
-                  }`}
+                  className={`touch-manipulation inline-flex min-h-[42px] items-center gap-2 rounded-xl border-2 px-3.5 text-xs font-extrabold transition ${activo ? tab.activeClass : tab.inactiveClass
+                    }`}
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-black tabular-nums ${
-                      activo
-                        ? 'bg-white/20 text-white'
-                        : 'bg-black/10 text-black'
-                    }`}
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-black tabular-nums ${activo
+                      ? 'bg-white/20 text-white'
+                      : 'bg-black/10 text-black'
+                      }`}
                   >
                     {tab.count}
                   </span>
@@ -1617,11 +1634,10 @@ export function AuditorVentasAdminClient({
                       setFechaExacta('');
                       setPaginaActual(1);
                     }}
-                    className={`touch-manipulation min-h-[38px] rounded-xl border-2 px-3 text-xs font-extrabold transition ${
-                      activo
-                        ? 'border-[#A30D11] bg-[#A30D11] text-white shadow-xs'
-                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
-                    }`}
+                    className={`touch-manipulation min-h-[38px] rounded-xl border-2 px-3 text-xs font-extrabold transition ${activo
+                      ? 'border-[#A30D11] bg-[#A30D11] text-white shadow-xs'
+                      : 'border-slate-300 bg-white text-black hover:bg-slate-50'
+                      }`}
                   >
                     {pill.label}
                   </button>
@@ -1639,11 +1655,10 @@ export function AuditorVentasAdminClient({
                     setFiltroFecha(val ? 'EXACTA' : 'TODOS');
                     setPaginaActual(1);
                   }}
-                  className={`min-h-[38px] rounded-xl border-2 px-2.5 font-mono text-xs font-bold tabular-nums focus:border-[#A30D11] focus:outline-none ${
-                    filtroFecha === 'EXACTA'
-                      ? 'border-[#A30D11] bg-red-50 text-black'
-                      : 'border-slate-300 bg-slate-50 text-black'
-                  }`}
+                  className={`min-h-[38px] rounded-xl border-2 px-2.5 font-mono text-xs font-bold tabular-nums focus:border-[#A30D11] focus:outline-none ${filtroFecha === 'EXACTA'
+                    ? 'border-[#A30D11] bg-red-50 text-black'
+                    : 'border-slate-300 bg-slate-50 text-black'
+                    }`}
                 />
                 {filtroFecha === 'EXACTA' && fechaExacta && (
                   <button
@@ -1685,11 +1700,10 @@ export function AuditorVentasAdminClient({
                       setFiltroCobro(cobroOpt.id);
                       setPaginaActual(1);
                     }}
-                    className={`touch-manipulation min-h-[38px] rounded-xl border-2 px-3 text-xs font-extrabold transition ${
-                      activo
-                        ? 'border-black bg-black text-white'
-                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
-                    }`}
+                    className={`touch-manipulation min-h-[38px] rounded-xl border-2 px-3 text-xs font-extrabold transition ${activo
+                      ? 'border-black bg-black text-white'
+                      : 'border-slate-300 bg-white text-black hover:bg-slate-50'
+                      }`}
                   >
                     {cobroOpt.label}
                   </button>
@@ -1822,13 +1836,12 @@ export function AuditorVentasAdminClient({
                             setPedidoAuditar(pedido);
                           }
                         }}
-                        className={`cursor-pointer transition-colors ${
-                          esSeleccionado
-                            ? 'bg-amber-50'
-                            : esAnulado
-                              ? 'bg-red-50/35 hover:bg-red-50/70'
-                              : 'hover:bg-slate-50'
-                        }`}
+                        className={`cursor-pointer transition-colors ${esSeleccionado
+                          ? 'bg-amber-50'
+                          : esAnulado
+                            ? 'bg-red-50/35 hover:bg-red-50/70'
+                            : 'hover:bg-slate-50'
+                          }`}
                       >
                         <td className="px-4 py-3 align-top">
                           <div className="font-mono text-sm font-black tabular-nums text-black">
@@ -1936,11 +1949,10 @@ export function AuditorVentasAdminClient({
 
                         <td className="px-3.5 py-3 text-right align-top font-mono tabular-nums">
                           <div
-                            className={`text-sm font-black ${
-                              esAnulado
-                                ? 'text-slate-400 line-through decoration-[#A30D11] decoration-2'
-                                : 'text-black'
-                            }`}
+                            className={`text-sm font-black ${esAnulado
+                              ? 'text-slate-400 line-through decoration-[#A30D11] decoration-2'
+                              : 'text-black'
+                              }`}
                           >
                             {formatBs(res.totalBs)}
                           </div>
@@ -1994,9 +2006,8 @@ export function AuditorVentasAdminClient({
                   <article
                     key={pedido.id_pedido}
                     onClick={() => setPedidoAuditar(pedido)}
-                    className={`cursor-pointer space-y-2.5 p-4 transition active:bg-slate-100 ${
-                      esAnulado ? 'bg-red-50/30' : 'bg-white'
-                    }`}
+                    className={`cursor-pointer space-y-2.5 p-4 transition active:bg-slate-100 ${esAnulado ? 'bg-red-50/30' : 'bg-white'
+                      }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -2085,11 +2096,10 @@ export function AuditorVentasAdminClient({
                           {formatKg(res.kgEfectivos)}
                         </div>
                         <div
-                          className={`text-sm font-black ${
-                            esAnulado
-                              ? 'text-slate-400 line-through'
-                              : 'text-[#A30D11]'
-                          }`}
+                          className={`text-sm font-black ${esAnulado
+                            ? 'text-slate-400 line-through'
+                            : 'text-[#A30D11]'
+                            }`}
                         >
                           {formatBs(res.totalBs)}
                         </div>
@@ -2122,11 +2132,10 @@ export function AuditorVentasAdminClient({
                     setItemsPorPagina(size);
                     setPaginaActual(1);
                   }}
-                  className={`min-h-[34px] rounded-lg px-2.5 font-mono text-xs font-bold transition-colors ${
-                    itemsPorPagina === size
-                      ? 'bg-[#A30D11] font-black text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
+                  className={`min-h-[34px] rounded-lg px-2.5 font-mono text-xs font-bold transition-colors ${itemsPorPagina === size
+                    ? 'bg-[#A30D11] font-black text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                    }`}
                 >
                   {size}
                 </button>
@@ -2358,7 +2367,7 @@ export function AuditorVentasAdminClient({
                     </span>
                     <strong className="font-mono text-sm font-black tabular-nums text-emerald-800">
                       {pedidoAuditar.monto_cobrado_bs !== null &&
-                      pedidoAuditar.monto_cobrado_bs !== undefined
+                        pedidoAuditar.monto_cobrado_bs !== undefined
                         ? formatBs(pedidoAuditar.monto_cobrado_bs)
                         : 'Pendiente'}
                     </strong>
@@ -2375,15 +2384,15 @@ export function AuditorVentasAdminClient({
 
                 {(pedidoAuditar.observacion_preventa ||
                   pedidoAuditar.observaciones) && (
-                  <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-black sm:col-span-2">
-                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#A30D11]" />
-                    <div>
-                      <strong>Obs. Preventa / Despacho:</strong>{' '}
-                      {pedidoAuditar.observacion_preventa ??
-                        pedidoAuditar.observaciones}
+                    <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-black sm:col-span-2">
+                      <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#A30D11]" />
+                      <div>
+                        <strong>Obs. Preventa / Despacho:</strong>{' '}
+                        {pedidoAuditar.observacion_preventa ??
+                          pedidoAuditar.observaciones}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
                 {pedidoAuditar.observacion_entrega && (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-amber-950 sm:col-span-2">
@@ -2417,7 +2426,7 @@ export function AuditorVentasAdminClient({
                       {pedidoAuditar.detalle_pedidos.map((det) => {
                         const esCort = Boolean(
                           det.es_cortesia ||
-                            pedidoAuditar.es_pedido_cortesia_pura
+                          pedidoAuditar.es_pedido_cortesia_pura
                         );
                         const kilosReales = Number(
                           det.kilos_reales ?? det.kilos_estimados ?? 0
@@ -2877,11 +2886,10 @@ export function AuditorVentasAdminClient({
                         <span className="text-[#A30D11]">*</span>
                       </label>
                       <span
-                        className={`font-mono text-[11px] font-bold tabular-nums ${
-                          motivoRebote.trim().length >= 10
-                            ? 'text-emerald-700'
-                            : 'text-slate-400'
-                        }`}
+                        className={`font-mono text-[11px] font-bold tabular-nums ${motivoRebote.trim().length >= 10
+                          ? 'text-emerald-700'
+                          : 'text-slate-400'
+                          }`}
                       >
                         {motivoRebote.trim().length}/10 mín.
                       </span>
@@ -3173,11 +3181,10 @@ export function AuditorVentasAdminClient({
                   <button
                     type="button"
                     onClick={() => setMetodoPagoCobro('EFECTIVO')}
-                    className={`touch-manipulation flex min-h-[50px] items-center justify-center gap-2 rounded-xl border-2 px-3 text-xs font-black uppercase transition ${
-                      metodoPagoCobro === 'EFECTIVO'
-                        ? 'border-emerald-700 bg-emerald-600 text-white shadow-sm'
-                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
-                    }`}
+                    className={`touch-manipulation flex min-h-[50px] items-center justify-center gap-2 rounded-xl border-2 px-3 text-xs font-black uppercase transition ${metodoPagoCobro === 'EFECTIVO'
+                      ? 'border-emerald-700 bg-emerald-600 text-white shadow-sm'
+                      : 'border-slate-300 bg-white text-black hover:bg-slate-50'
+                      }`}
                   >
                     <Banknote className="h-4 w-4" />
                     <span>EFECTIVO</span>
@@ -3185,11 +3192,10 @@ export function AuditorVentasAdminClient({
                   <button
                     type="button"
                     onClick={() => setMetodoPagoCobro('QR')}
-                    className={`touch-manipulation flex min-h-[50px] items-center justify-center gap-2 rounded-xl border-2 px-3 text-xs font-black uppercase transition ${
-                      metodoPagoCobro === 'QR'
-                        ? 'border-sky-700 bg-sky-600 text-white shadow-sm'
-                        : 'border-slate-300 bg-white text-black hover:bg-slate-50'
-                    }`}
+                    className={`touch-manipulation flex min-h-[50px] items-center justify-center gap-2 rounded-xl border-2 px-3 text-xs font-black uppercase transition ${metodoPagoCobro === 'QR'
+                      ? 'border-sky-700 bg-sky-600 text-white shadow-sm'
+                      : 'border-slate-300 bg-white text-black hover:bg-slate-50'
+                      }`}
                   >
                     <QrCode className="h-4 w-4" />
                     <span>QR</span>

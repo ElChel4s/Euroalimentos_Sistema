@@ -39,95 +39,115 @@ export type AnularPedidoReboteResult =
 export async function anularPedidoPorReboteAction(
   input: AnularPedidoReboteInput
 ): Promise<AnularPedidoReboteResult> {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
-    return {
-      ok: false,
-      error: 'Solo un usuario con rol ADMINISTRADOR puede anular pedidos.',
-    };
-  }
-
-  if (usuario.perfil_administrador?.puede_anular_despachos !== true) {
-    return {
-      ok: false,
-      error:
-        'Tu perfil gerencial no tiene habilitado el permiso de anulación de despachos.',
-    };
-  }
-
-  if (!Number.isInteger(input.id_pedido) || input.id_pedido <= 0) {
-    return {
-      ok: false,
-      error: 'Identificador de pedido inválido para anulación.',
-    };
-  }
-
-  const motivoLimpio = (input.motivo_rebote ?? '').trim();
-  if (motivoLimpio.length < 10) {
-    return {
-      ok: false,
-      error:
-        'El motivo de rebote debe contener al menos 10 caracteres descriptivos.',
-    };
-  }
-
-  const supabase = await createClient();
-
-  const { data, error } = await supabase.rpc('rpc_anular_pedido_rebote', {
-    p_id_pedido: input.id_pedido,
-    p_id_administrador: usuario.id_usuario,
-    p_motivo_rebote: motivoLimpio,
-  });
-
-  if (error) {
-    console.error('[ANULAR PEDIDO REBOTE RPC ERROR]:', error.message, {
-      code: error.code,
-      details: error.details,
-      hint: error.hint,
-    });
-
-    const msgLower = (error.message ?? '').toLowerCase();
-    if (
-      error.code === 'PGRST202' ||
-      msgLower.includes('could not find the function') ||
-      msgLower.includes('does not exist')
-    ) {
+  try {
+    const usuario = await getUsuarioConPerfilActivo();
+    if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
       return {
         ok: false,
-        error:
-          'El RPC rpc_anular_pedido_rebote aún no está desplegado en Supabase. Ejecute supabase/migrations/rpc_anular_pedido_rebote.sql en el SQL Editor.',
+        error: 'Solo un usuario con rol ADMINISTRADOR puede anular pedidos.',
       };
     }
 
+    if (usuario.perfil_administrador?.puede_anular_despachos !== true) {
+      return {
+        ok: false,
+        error:
+          'Tu perfil gerencial no tiene habilitado el permiso de anulación de despachos.',
+      };
+    }
+
+    if (!Number.isInteger(input.id_pedido) || input.id_pedido <= 0) {
+      return {
+        ok: false,
+        error: 'Identificador de pedido inválido para anulación.',
+      };
+    }
+
+    const motivoLimpio = (input.motivo_rebote ?? '').trim();
+    if (motivoLimpio.length < 10) {
+      return {
+        ok: false,
+        error:
+          'El motivo de rebote debe contener al menos 10 caracteres descriptivos.',
+      };
+    }
+
+    const supabase = await createClient();
+    const dbClient = hasSupabaseAdminEnv() ? createAdminClient() : supabase;
+
+    const { data, error } = await dbClient.rpc('rpc_anular_pedido_rebote', {
+      p_id_pedido: input.id_pedido,
+      p_id_administrador: usuario.id_usuario,
+      p_motivo_rebote: motivoLimpio,
+    });
+
+    if (error) {
+      console.error('[ANULAR PEDIDO REBOTE RPC ERROR]:', error.message, {
+        code: error.code,
+        details: error.details,
+        hint: error.hint,
+      });
+
+      const msgLower = (error.message ?? '').toLowerCase();
+      if (
+        error.code === 'PGRST202' ||
+        msgLower.includes('could not find the function') ||
+        msgLower.includes('does not exist')
+      ) {
+        return {
+          ok: false,
+          error:
+            'El RPC rpc_anular_pedido_rebote aún no está desplegado en Supabase. Ejecuta supabase/migrations/fix_rls_admin_catalogo_anulaciones.sql en el SQL Editor.',
+        };
+      }
+
+      return {
+        ok: false,
+        error:
+          error.message ||
+          'No se pudo ejecutar la anulación por rebote en la base de datos.',
+      };
+    }
+
+    const parsedData =
+      typeof data === 'string'
+        ? (JSON.parse(data) as Partial<AnularPedidoReboteData>)
+        : Array.isArray(data)
+          ? ((data[0] ?? {}) as Partial<AnularPedidoReboteData>)
+          : ((data ?? {}) as Partial<AnularPedidoReboteData>);
+
+    const idAnulacion = Number(parsedData.id_anulacion ?? 0);
+    const kilosReingresadosTotal = Number(
+      parsedData.kilos_reingresados_total ?? 0
+    );
+
+    revalidatePath('/admin/historial');
+    revalidatePath('/admin/reportes');
+    revalidatePath('/admin/kardex');
+    revalidatePath('/produccion/lotes');
+    revalidatePath('/despacho');
+    revalidatePath('/despacho/historial');
+    revalidatePath('/vendedor/mis-pedidos');
+
+    return {
+      ok: true,
+      data: {
+        id_anulacion: Number.isFinite(idAnulacion) ? idAnulacion : 0,
+        kilos_reingresados_total: Number.isFinite(kilosReingresadosTotal)
+          ? kilosReingresadosTotal
+          : 0,
+      },
+    };
+  } catch (err) {
+    console.error('[ANULAR PEDIDO REBOTE UNEXPECTED ERROR]:', err);
     return {
       ok: false,
       error:
-        error.message ||
-        'No se pudo ejecutar la anulación por rebote en la base de datos.',
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Error interno al procesar la anulación por rebote en el servidor.',
     };
   }
-
-  const raw = (data ?? {}) as Partial<AnularPedidoReboteData>;
-  const idAnulacion = Number(raw.id_anulacion ?? 0);
-  const kilosReingresadosTotal = Number(raw.kilos_reingresados_total ?? 0);
-
-  revalidatePath('/admin/historial');
-  revalidatePath('/admin/reportes');
-  revalidatePath('/admin/kardex');
-  revalidatePath('/produccion/lotes');
-  revalidatePath('/despacho');
-  revalidatePath('/despacho/historial');
-  revalidatePath('/vendedor/mis-pedidos');
-
-  return {
-    ok: true,
-    data: {
-      id_anulacion: Number.isFinite(idAnulacion) ? idAnulacion : 0,
-      kilos_reingresados_total: Number.isFinite(kilosReingresadosTotal)
-        ? kilosReingresadosTotal
-        : 0,
-    },
-  };
 }
 
 export interface EditarDetalleAdminInput {
@@ -393,13 +413,14 @@ export async function guardarProductoAction(
 ): Promise<
   { ok: true; producto: ProductoCatalogoAdminRow } | { ok: false; error: string }
 > {
-  const usuario = await getUsuarioConPerfilActivo();
-  if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
-    return {
-      ok: false,
-      error: 'Solo un ADMINISTRADOR puede gestionar el catálogo de chorizos.',
-    };
-  }
+  try {
+    const usuario = await getUsuarioConPerfilActivo();
+    if (!usuario || usuario.rol !== 'ADMINISTRADOR') {
+      return {
+        ok: false,
+        error: 'Solo un ADMINISTRADOR puede gestionar el catálogo de chorizos.',
+      };
+    }
 
   const codigoSku = (input.codigo_sku ?? '').trim().toUpperCase();
   const nombreProducto = (input.nombre_producto ?? '').trim();
@@ -727,6 +748,19 @@ export async function guardarProductoAction(
     .maybeSingle();
 
   if (error || !data) {
+    const msgLower = (error?.message ?? '').toLowerCase();
+    if (error?.code === '23505') {
+      return {
+        ok: false,
+        error: `El código SKU ${codigoSku} ya existe en el catálogo.`,
+      };
+    }
+    if (error?.code === '42501' || msgLower.includes('row-level security')) {
+      return {
+        ok: false,
+        error: `${error?.message} (Ejecuta supabase/migrations/fix_rls_admin_catalogo_anulaciones.sql en Supabase).`,
+      };
+    }
     return {
       ok: false,
       error: error?.message || 'No se pudo crear el chorizo en el catálogo.',
@@ -735,12 +769,22 @@ export async function guardarProductoAction(
 
   const nuevoIdProd = Number(data.id_producto);
   if (categoriasParaCrear.length > 0) {
-    await dbClient.from('producto_categorias').insert(
-      categoriasParaCrear.map((id_categoria) => ({
-        id_producto: nuevoIdProd,
-        id_categoria,
-      }))
-    );
+    const { error: bridgeErr } = await dbClient
+      .from('producto_categorias')
+      .insert(
+        categoriasParaCrear.map((id_categoria) => ({
+          id_producto: nuevoIdProd,
+          id_categoria,
+        }))
+      );
+    if (bridgeErr) {
+      return {
+        ok: false,
+        error:
+          bridgeErr.message ||
+          'El producto fue creado, pero falló al guardar sus categorías en producto_categorias.',
+      };
+    }
   }
   const categoriasNombresCreacion =
     await resolverNombresCategorias(categoriasParaCrear);
@@ -771,6 +815,16 @@ export async function guardarProductoAction(
       activo: Boolean(data.activo),
     },
   };
+  } catch (err) {
+    console.error('[GUARDAR PRODUCTO ERROR]:', err);
+    return {
+      ok: false,
+      error:
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Error inesperado al guardar el producto en el servidor.',
+    };
+  }
 }
 
 export async function toggleProductoActivoAction(
